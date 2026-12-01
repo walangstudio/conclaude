@@ -32,6 +32,8 @@ const unsaved = atom({ plugin: 'conclaude', key: 'unsaved' } as const, [])
 const session = atom({ plugin: 'conclaude', key: 'session' } as const, null)
 const dirty = atom({ plugin: 'conclaude', key: 'isDirty' } as const, false)
 const locked = atom({ plugin: 'conclaude', key: 'locked' } as const, null)
+// Bumped on every answers-file write: the reading view reads it, so a saved answer redraws it, and keys its cache.
+const answersVersion = atom({ plugin: 'conclaude', key: 'answersVersion' } as const, 0)
 
 export const oneLine = (text: string, width: number) => {
   const flat = text.replace(/\s+/g, ' ').trim()
@@ -48,7 +50,9 @@ export const isRowOf = (rowText: string, prompt: string) => {
 }
 
 // Exact match first; else the longest prompt the row contains, so "yes" never takes "yes, and also ..."'s row.
-const bestMatch = (list: Asked[], text: string, isOpen: (one: Asked) => boolean) => {
+// Stored prompts drop control characters, so the row text they are matched against does too.
+const bestMatch = (list: Asked[], raw: string, isOpen: (one: Asked) => boolean) => {
+  const text = noControls(raw)
   const open = list.map((one, at) => ({ one, at })).filter(({ one }) => isOpen(one) && isRowOf(text, one.text))
   const exact = open.find(({ one }) => one.text.trim() === text.trim())
   return (exact ?? open.sort((a, b) => b.one.text.length - a.one.text.length)[0])?.at ?? -1
@@ -81,17 +85,24 @@ export const ownTldr = (answer: string) => {
     if (!isCode) found = /^\s*\**TL;?DR\**\s*:\**\s*(\S.*)$/i.exec(line)?.[1] ?? found
   }
   // A bare "**TL;DR:**" label over a list leaves only markup; Haiku summarizes that one.
-  const tldr = oneLine(plainInline(found ?? ''), MAX_OWN_TLDR)
+  const tldr = oneLine(plainInline(noControls(found ?? '')), MAX_OWN_TLDR)
   return /[\p{L}\p{N}]/u.test(tldr) ? tldr : undefined
 }
 
 // The list shows plain text, so inline Markdown is unwrapped: emphasis, code ticks, links.
-export const plainInline = (text: string) => text
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-  .replace(/`([^`]+)`/g, '$1')
-  .replace(/(\*\*|__)(.+?)\1/g, '$2')
-  .replace(/(^|[^\p{L}\p{N}])[*_]([^*_\s][^*_]*?)[*_](?=[^\p{L}\p{N}]|$)/gu, '$1$2')
-  .replace(/^[*_\s]+|[*_\s]+$/g, '')
+// Code spans are held aside first, so `__init__.py` or `*args` inside them stay as written. Only `*` emphasis is
+// unwrapped, and only when it hugs its text, so globs like *.json survive; `_` is too often part of a name.
+export const plainInline = (text: string) => {
+  const spans: string[] = []
+  return text
+    .replace(/`([^`]+)`/g, (_, code: string) => `\u0000${spans.push(code) - 1}\u0000`)
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
+    .replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1$2')
+    .replace(/^\*{1,2}\s+/, '')
+    .replace(/(?<![/*\s])\*{1,2}$/, '')
+    .replace(/\u0000(\d+)\u0000/g, (_, at: string) => spans[Number(at)]!)
+}
 
 // Each line, whether it is part of a code block, and the fence still open after it. A closer is a bare marker of the
 // opener's kind, at least as long; a backtick opener's info string holds no backtick, so "```x``` y" is prose.
@@ -147,8 +158,10 @@ export const parseSaved = (text: string, pending: ReadonlySet<string> = new Set(
     const isValid = raw?.version === 1 && typeof raw.sessionId === 'string' && typeof raw.cwd === 'string'
       && typeof raw.savedAt === 'number' && Array.isArray(raw.asked) && raw.asked.every(isAsked)
     if (!isValid) return undefined
-    const asked = raw.asked.slice(-KEEP).map(one => (one.turnId && pending.has(one.turnId) ? one
-      : { ...one, turnId: RESTORED, tldr: PENDING.has(one.tldr) ? '(no summary saved)' : one.tldr }))
+    const asked = raw.asked.slice(-KEEP)
+      .map(one => ({ ...one, text: noControls(one.text), ...(one.tldr !== undefined && { tldr: noControls(one.tldr) }) }))
+      .map(one => (one.turnId && pending.has(one.turnId) ? one
+        : { ...one, turnId: RESTORED, tldr: PENDING.has(one.tldr) ? '(no summary saved)' : one.tldr }))
     return { ...raw, asked }
   } catch {
     return undefined
@@ -219,7 +232,6 @@ export const parseAnswers = (text: string): Answers => {
   return raw.filter((pair): pair is Answers[number] => Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
 }
 
-// The newest answers that fit the budget stay.
 export const addAnswer = (answers: Answers, turnId: string, answer: string) => {
   const kept: Answers = [...answers.filter(([id]) => id !== turnId), [turnId, answer]]
   let size = JSON.stringify(kept).length
@@ -241,9 +253,10 @@ async function saveAnswer($: EngineInterface, dir: string, sessionId: string, tu
   try {
     answers = parseAnswers(text)
   } catch {
-    await $.fs.write(`${path}.bad`, text)
+    await $.fs.write(`${path}.${await $.clock.now()}.bad`, text)
   }
   await $.fs.write(path, JSON.stringify(addAnswer(answers, turnId, answer)))
+  await update($, answersVersion, n => n + 1)
 }
 
 // A session's rows wherever they live now: the pane, the retry queue, or its file.
@@ -255,9 +268,26 @@ async function rowsOf($: EngineInterface, dir: string, sessionId: string) {
   return (await $.fs.exists(path)) ? parseSaved(await $.fs.read(path))?.asked ?? [] : []
 }
 
+// The pane's view is shared by every surface, so a prompt opens in it only when no terminal shares it too.
+// Older engines may lack surfaces(); they are terminal-only.
+async function isDesktopOnly($: EngineInterface) {
+  const surfaces: readonly string[] = await Promise.resolve().then(() => $.session.surfaces()).catch(() => ['terminal'])
+  return surfaces.length > 0 && surfaces.every(surface => surface === 'desktop')
+}
+
 async function dropAnswers($: EngineInterface, dir: string, sessionId: string) {
   const path = answersOf(dir, sessionId)
-  if (await $.fs.exists(path)) await $.fs.write(path, DELETED)
+  if (!(await $.fs.exists(path)) || (await $.fs.read(path).then(text => text === DELETED, () => false))) return
+  await $.fs.write(path, DELETED)
+  await update($, answersVersion, n => n + 1)
+}
+
+// One parsed file at a time: redraws of an open prompt reuse it until an answers write bumps the version.
+let answersCache: { key: string; answers: Answers } | undefined
+async function cachedAnswers($: EngineInterface, dir: string, sessionId: string, version: number) {
+  const key = `${dir}|${sessionId}|${version}`
+  if (answersCache?.key !== key) answersCache = { key, answers: await serial(() => readAnswers($, dir, sessionId)) }
+  return answersCache.answers
 }
 
 async function writeSession($: EngineInterface, dir: string, file: SavedSession) {
@@ -322,8 +352,8 @@ async function syncSession($: EngineInterface) {
     failure = (err as Error).message
   }
   await update($, session, () => id)
-  // Prompt numbers restart per session, so an opened or last-read prompt must not carry over.
-  await update($, view, v => (v.mode === 'current' && (v.open || v.seen) ? { ...v, open: undefined, seen: undefined } : v))
+  // Prompt numbers restart per session, so an opened or last-read prompt, or a search, must not carry over.
+  await update($, view, (v): PaneView => (v.mode === 'current' ? { mode: 'current' } : v))
   await update($, dirty, () => parked !== undefined)
   if (parked) await update($, unsaved, list => list.filter(one => one.sessionId !== id))
   await update($, locked, () => (failure ? id : null))
@@ -352,7 +382,9 @@ async function isPaneShown($: EngineInterface) {
 async function followEnd($: EngineInterface) {
   const v = await read($, view)
   const isReading = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id)
-  if (v.mode !== 'current' || v.query !== undefined || v.confirm || isReading || !(await isPaneShown($))) return
+  // Desktop search holds the view only when no other surface shares it and would stop following for a filter it doesn't show.
+  const isSearching = v.query !== undefined || (v.search !== undefined && (await isDesktopOnly($)))
+  if (v.mode !== 'current' || isSearching || v.confirm || isReading || !(await isPaneShown($))) return
   await $.ui.scroll({ in: PANE, to: 'end' })
 }
 
@@ -406,11 +438,14 @@ const closeFence = (text: string) => {
 }
 
 // Pane text takes no control characters but tab and newline; a pasted terminal escape would get the tree refused.
-export const noControls = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '')
+export const noControls = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, '')
+
+const CUT_NOTE = `\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
+export const withoutCutNote = (answer: string) => (answer.endsWith(CUT_NOTE) ? answer.slice(0, -CUT_NOTE.length) : answer)
 
 export const clipAnswer = (raw: string) => {
   const answer = noControls(raw)
-  return answer.length <= MAX_ANSWER ? answer : `${closeFence(cutAt(answer, MAX_ANSWER))}\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
+  return answer.length <= MAX_ANSWER ? answer : `${closeFence(cutAt(answer, MAX_ANSWER))}${CUT_NOTE}`
 }
 
 // The rest of a cut answer is always worth a button: at least SLACK characters of it.
@@ -461,8 +496,7 @@ async function runCommand($: EngineInterface, e: CommandRunInput) {
   // With a terminal attached too, nothing falls back: the terminal pane can't show an opened prompt, and would stop following.
   const problem = await jumpTo($, one)
   if (!problem) return { text: `jumped to prompt ${one.id}` }
-  const surfaces = await $.session.surfaces()
-  if (!surfaces.includes('desktop') || surfaces.includes('terminal')) return { text: problem === NO_SCROLL ? NO_SCROLL_TEXT : problem }
+  if (!(await isDesktopOnly($))) return { text: problem === NO_SCROLL ? NO_SCROLL_TEXT : problem }
   await update($, view, (): PaneView => ({ mode: 'current', open: { id: one.id } }))
   await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
@@ -486,8 +520,11 @@ export const register: Register = on => {
       try {
         for (let job = (await read($, jobs))[0]; job; job = (await read($, jobs))[0]) {
           const { turnId, answer, sessionId } = job
-          const own = ownTldr(answer)
-          let summary = own ?? oneLine(plainInline(answer), SHORT_REPLY)
+          // Jobs queued before tldr existed carry the reply's own line in `answer`.
+          const own = job.tldr ?? ownTldr(answer)
+          const plain = oneLine(plainInline(noControls(answer)), SHORT_REPLY)
+          // Markup alone ("**") would leave a blank TL;DR; the reply as written beats that.
+          let summary = own ?? (/[\p{L}\p{N}]/u.test(plain) ? plain : oneLine(noControls(answer), SHORT_REPLY))
           // A reply that already fits one line is its own TL;DR; the model only misreads it.
           if (!own && !isShortReply(answer)) try {
             const reply = await $.model.complete({
@@ -498,12 +535,14 @@ export const register: Register = on => {
               system: SUMMARY_SYSTEM,
               prompt: `<reply>\n${answer.slice(0, MAX_ANSWER).replace(/<\/reply>/gi, '</ reply>')}\n</reply>`,
             })
-            if (reply.isAnswered && reply.text.trim()) summary = reply.text.trim()
+            const said = oneLine(plainInline(noControls(reply.isAnswered ? reply.text : '')), MAX_OWN_TLDR)
+            if (/[\p{L}\p{N}]/u.test(said)) summary = said
           } catch {
             // A refused model (blocked by policy) keeps the trimmed reply as the TL;DR.
           }
           // A reply like "(none)" must not read as one of the pane's own states.
-          const done = /^\(.*\)$/.test(summary) ? `"${summary}"` : summary
+          const clean = noControls(summary)
+          const done = /^\(.*\)$/.test(clean) ? `"${clean}"` : clean
           await write($, list => fillTldr(list, turnId, done), sessionId)
           await update($, jobs, list => list.filter(one => one.turnId !== turnId))
         }
@@ -545,7 +584,7 @@ export const register: Register = on => {
     const at = await $.clock.now()
     const sessionId = await write($, list => {
       id = (list.at(-1)?.id ?? 0) + 1
-      return [...list, { id, text: noControls(e.text).slice(0, MAX_TEXT), isIdle: e.turnId === undefined, at }].slice(-KEEP)
+      return [...list, { id, text: cutAt(noControls(e.text), MAX_TEXT), isIdle: e.turnId === undefined, at }].slice(-KEEP)
     })
     void followEnd($).catch(() => undefined)
     const entered = await next(e)
@@ -589,8 +628,7 @@ export const register: Register = on => {
       const owner = sessionId ?? (await read($, session))
       // A job holds only what the summary needs: the reply's own TL;DR line, else the part Haiku reads.
       const own = ownTldr(e.answer)
-      const summarize = own ? `TL;DR: ${own}` : e.answer.slice(0, MAX_ANSWER)
-      if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, answer: summarize, sessionId: owner }])
+      if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, sessionId: owner, ...(own ? { answer: '', tldr: own } : { answer: e.answer.slice(0, MAX_ANSWER) }) }])
     }
     // A restored row's turnId is rewritten, so the row keeps the key to its answer apart.
     const hasAnswer = e.answer.trim() !== ''
@@ -635,6 +673,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const sessionId = await read($, session)
     const dir = await sessionsDir($)
+    const canOpen = isDesktop && (await isDesktopOnly($))
 
     // A minimized desktop pane is read at a glance and may take no clicks: the count, and the newest TL;DR.
     if (e.props.placement === 'widget') {
@@ -696,7 +735,7 @@ export const register: Register = on => {
     const rows = (shown: Asked[], isButton: boolean, focusLast: boolean) => {
       if (isDesktop) {
         // Focus returns to the prompt you came back from; otherwise no card looks selected.
-        return <Box flexDirection="column" gap="sm">{shown.map(one => card(one, () => void openPrompt(one), one.id === v.seen))}</Box>
+        return <Box flexDirection="column" gap="sm">{shown.map(one => card(one, () => void jump(one), one.id === v.seen))}</Box>
       }
       const numW = String(Math.max(0, ...shown.map(one => one.id))).length
       const w = Math.max(4, width - numW - 1)
@@ -735,7 +774,8 @@ export const register: Register = on => {
     }
 
     const jump = async (one: Asked) => {
-      if (isDesktop) return openPrompt(one)
+      // A saved session's rows aren't in the live transcript, so on desktop they always open in the pane.
+      if (isDesktop && (v.mode === 'detail' || canOpen)) return openPrompt(one)
       const problem = await jumpTo($, one)
       if (problem) toast(problem === NO_SCROLL ? NO_SCROLL_TEXT : problem)
     }
@@ -781,7 +821,7 @@ export const register: Register = on => {
     if (isDesktop && v.open) {
       const all = v.mode === 'detail' && v.detail ? v.detail.asked : list
       // Opened from a search, Previous and Next walk the matches.
-      const matches = v.mode === 'current' && v.query ? filterAsked(all, v.query) : all
+      const matches = v.mode === 'current' && v.search ? filterAsked(all, v.search) : all
       const source = matches.some(row => row.id === v.open!.id) ? matches : all
       const one = source.find(row => row.id === v.open!.id)
       if (one) {
@@ -793,7 +833,7 @@ export const register: Register = on => {
         const owner = v.mode === 'detail' && v.detail ? v.detail.sessionId : sessionId
         const UNREADABLE = Symbol('unreadable')
         const found = owner && dir && one.answerKey
-          ? await readAnswers($, dir, owner).then(list => list.find(([id]) => id === one.answerKey)?.[1], () => UNREADABLE)
+          ? await (owner === sessionId ? cachedAnswers($, dir, owner, await read($, answersVersion)) : serial(() => readAnswers($, dir, owner))).then(list => list.find(([id]) => id === one.answerKey)?.[1], () => UNREADABLE)
           : undefined
         const answer = typeof found === 'string' ? found : undefined
         const shown = answer && !v.open.isFull ? previewOf(answer) : answer
@@ -809,7 +849,7 @@ export const register: Register = on => {
                 <Text size="caption" color="inactive" tabular>{`${at + 1} of ${source.length}`}</Text>
               </Box>
               {answer && <Button key="copy-answer" hotkey="c" variant="secondary" label="Copy answer" onPress={async press => {
-                const copied = await $.ui.copy({ text: answer, surface: press.surface })
+                const copied = await $.ui.copy({ text: withoutCutNote(answer), surface: press.surface })
                 toast(copied.isCopied ? 'copied the answer' : "couldn't copy the answer")
               }} />}
             </Box>
@@ -870,7 +910,10 @@ export const register: Register = on => {
       const d = v.detail
       return confirmBlock('Delete this saved session?', [`"${oneLine(d.asked[0]?.text ?? '', width - 2)}"`, `${plural(d.asked.length, 'prompt')} · ${dayLabel(d.savedAt, now)}. This cannot be undone.`], isDesktop ? 'Delete session' : 'Delete', async () => {
         // Resumed since it was opened, it is the live list now: Clear is the way to empty that.
-        if (d.sessionId === (await read($, session))) return toast("that's the session you're in now; use Clear instead")
+        if (d.sessionId === (await read($, session))) {
+          await setView({ ...v, confirm: undefined })
+          return toast("that's the session you're in now; use Clear instead")
+        }
         try {
           await serial(async () => {
             await writeSession($, dir!, { ...d, asked: [] })
@@ -989,11 +1032,12 @@ export const register: Register = on => {
       )
     }
 
-    const isFinding = v.query !== undefined
-    const shown = isFinding ? filterAsked(list, v.query!) : list
+    const query = isDesktop ? v.search : v.query
+    const isFinding = query !== undefined
+    const shown = isFinding ? filterAsked(list, query) : list
     const pending = list.filter(one => PENDING.has(one.tldr)).length
-    const counter = isFinding && v.query!.trim()
-      ? `${shown.length} of ${list.length} match "${oneLine(v.query!, 12)}"`
+    const counter = isFinding && query.trim()
+      ? `${shown.length} of ${list.length} match "${oneLine(query, 12)}"`
       : plural(list.length, 'prompt')
     const waiting = (await read($, unsaved)).length
     const st: PaneStatus | null = (await read($, status)) ?? (waiting ? { text: `${plural(waiting, 'earlier session')} not saved yet; retrying` } : null)
@@ -1029,8 +1073,8 @@ export const register: Register = on => {
         {isDesktop
           ? (
             <Box flexDirection="column" gap="sm">
-              {list.length > 0 && Input && <Input key="find-input" placeholder="Search, or #12" submitLabel="Open" value={v.query ?? ''}
-                onInput={(value: string) => void setView({ mode: 'current', query: value || undefined })} onSubmit={submit} />}
+              {list.length > 0 && Input && <Input key="find-input" placeholder="Search, or #12" submitLabel="Open" value={v.search ?? ''}
+                onInput={(value: string) => void setView({ mode: 'current', search: value || undefined })} onSubmit={submit} />}
               {actions(
                 action('view', 'v', 'Saved sessions', toSaved),
                 list.length > 0 && <Button key="clear" hotkey="x" plain label="Clear list…" onPress={toClear} />,
@@ -1057,7 +1101,7 @@ export const register: Register = on => {
           )
           : <Text color="inactive">No prompts yet.</Text>)}
         {list.length === 0 && !isDesktop && <Text color="inactive" wrap="wrap">Everything you send shows up here, with the TL;DR of each answer.</Text>}
-        {list.length > 0 && shown.length === 0 && <Text color="inactive" wrap="wrap">{`No prompt matches "${oneLine(v.query ?? '', 20)}".`}</Text>}
+        {list.length > 0 && shown.length === 0 && <Text color="inactive" wrap="wrap">{`No prompt matches "${oneLine(query ?? '', 20)}".`}</Text>}
         {list.length > 0 && shown.length === 0 && <Text color="inactive" wrap="wrap">Try a word from the prompt or its summary, or #12 for a number.</Text>}
         {rows(shown, true, !isFinding)}
         {problem && (isDesktop
@@ -1068,7 +1112,7 @@ export const register: Register = on => {
             </Box>
           )
           : <Box flexDirection="column">{rule}<Text color="error" wrap="wrap">{`✗ ${problem}`}</Text></Box>)}
-        {list.length > 0 && hint('Press a prompt for its full answer.')}
+        {list.length > 0 && hint(canOpen ? 'Press a prompt for its full answer.' : 'Press a prompt to go to it in the transcript.')}
       </Box>
     )
   })

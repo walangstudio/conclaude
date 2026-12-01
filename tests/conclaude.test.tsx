@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { attachRow, dayLabel, ownTldr, endNote, fillTldr, filterAsked, clipAnswer, isRowOf, isShortReply, noControls, oneLine, parseSaved, previewOf, addAnswer, parseAnswers, stamp, stampTurn, stateOf, tldrColor, took } from '../hooks/register'
+import { attachRow, dayLabel, ownTldr, endNote, fillTldr, filterAsked, clipAnswer, isRowOf, isShortReply, noControls, withoutCutNote, plainInline, oneLine, parseSaved, previewOf, addAnswer, parseAnswers, stamp, stampTurn, stateOf, tldrColor, took } from '../hooks/register'
 
 const PANE = {
   component: 'Pane',
@@ -15,7 +15,7 @@ const DIR = 'C:/Users/t/.conclaude/sessions'
 const norm = (path: string) => path.replace(/\\/g, '/')
 const RUN = { command: 'conClaude', origin: COMPOSER, presentation: { isFullscreen: true, columns: 160 } } as const
 
-type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean; surface?: 'terminal' | 'desktop' }
+type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean; surface?: 'terminal' | 'desktop'; surfaces?: ('terminal' | 'desktop')[] }
 
 const engine = (on: On, world: Partial<World> = {}) => {
   const files = world.files ?? new Map<string, string>()
@@ -41,7 +41,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
   on('ui.copy', () => ({ value: { isCopied: true } }))
   on('session.id', () => ({ value: id.now }))
   on('session.cwd', () => ({ value: 'F:/projs/api' }))
-  on('session.surfaces', () => ({ value: [world.surface ?? 'terminal'] }))
+  on('session.surfaces', () => ({ value: world.surfaces ?? [world.surface ?? 'terminal'] }))
   on('fs.exists', (_$, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
   on('fs.read', (_$, e) => {
     const text = files.get(norm(e.path))
@@ -109,6 +109,7 @@ test('a short prompt never takes the row of a longer one that contains it', () =
   const landed = attachRow(list, '<queued>yes, and also fix the docs</queued>', 'u2', 't1')
   expect(landed.map(one => one.uuid)).toEqual([undefined, 'u2'])
   expect(attachRow(landed, 'yes', 'u1', 't1')[0]?.uuid).toBe('u1')
+  expect(attachRow([{ id: 1, text: 'why [31mred here', isIdle: false }], 'why \x1b[31mred here', 'u9', 't1')[0]?.uuid).toBe('u9')
 })
 
 test('a turn stamps only the idle prompt that started it, not older strays', () => {
@@ -484,7 +485,7 @@ test('a prompt with no transcript row yet toasts instead of jumping', async ($, 
 
 
 test('on desktop, pressing a prompt opens its full prompt and answer in the pane, and Back returns', async ($, on) => {
-  const { clock, files, scrolled } = engine(on)
+  const { clock, files, scrolled } = engine(on, { files: new Map(), id: { now: 's1' }, surface: 'desktop' })
   await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'explain the auth flow', wait: false, origin: COMPOSER })
   await $.turn.start({ text: 'explain the auth flow', turnId: 't1' })
@@ -595,7 +596,7 @@ test('a cut fence is closed with its own marker, tildes and indented fences incl
 
 test('answers stay out of the session file, come back on resume, and are not listed as sessions', async ($, on) => {
   const files = new Map<string, string>()
-  const world = { files, id: { now: 's1' } }
+  const world = { files, id: { now: 's1' }, surface: 'desktop' as const }
   const { clock } = engine(on, world)
   await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'explain it', wait: false, origin: COMPOSER })
@@ -688,7 +689,7 @@ test('an unreadable answers file never locks the session', async ($, on) => {
   await $.turn.start({ text: 'again', turnId: 't2' })
   await $.turn.complete(answer('t2', 'Hello.'))
   await clock.advance(1000)
-  expect(files.get(`${DIR}/s1.answers.json.bad`)).toBe('{not json')
+  expect([...files].filter(([name]) => /\/s1\.answers\.json\.\d+\.bad$/.test(name)).map(([, text]) => text)).toEqual(['{not json'])
   expect(JSON.parse(files.get(`${DIR}/s1.answers.json`)!)).toEqual([['t2', 'Hello.']])
 })
 
@@ -747,4 +748,108 @@ test('in the terminal, only a done row trades its ↳ for a ✓', async ($, on) 
   const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
   expect(await ui.find({ type: 'Text', text: /↳ \(interrupted\)/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /✓/ })).toBeUndefined()
+})
+
+test('plain-text TL;DRs keep code, globs and names as written, and drop control characters', async ($, on) => {
+  expect(plainInline('Renamed `__init__.py` imports')).toBe('Renamed __init__.py imports')
+  expect(plainInline('Pass `*args` and `**kwargs` through')).toBe('Pass *args and **kwargs through')
+  expect(plainInline('Check *.json and *.md files')).toBe('Check *.json and *.md files')
+  expect(plainInline('**Fixed** the *flaky* test')).toBe('Fixed the flaky test')
+  expect(ownTldr('Body.\nTL;DR: kept `__init__.py` as is')).toBe('kept __init__.py as is')
+  const { clock, files } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'run tests', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'run tests', turnId: 't1' })
+  await $.turn.complete(answer('t1', '\x1b[31mFAIL\x1b[0m auth.test'))
+  await clock.advance(1000)
+  await clock.advance(1000)
+  expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('[31mFAIL[0m auth.test')
+})
+
+test('a prompt with pasted escapes still finds its turn; italic, markup-only and NUL replies get sane TL;DRs', async ($, on) => {
+  expect(ownTldr('Body.\n*TL;DR: It works.*')).toBe('It works.')
+  const { clock, files } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  const pasted = 'why \x1b[31mred\x1b[0m here'
+  const replies = ['Short one.', '**', '\u00000\u0000 bytes']
+  for (const [at, reply] of replies.entries()) {
+    const text = at === 0 ? pasted : `p${at}`
+    await $.prompt.submit({ text, wait: false, origin: COMPOSER })
+    await $.turn.start({ text, turnId: `t${at}` })
+    await $.turn.complete(answer(`t${at}`, reply))
+  }
+  await clock.advance(1000)
+  await clock.advance(1000)
+  const rows = parseSaved(files.get(`${DIR}/s1.json`)!)?.asked
+  expect(rows?.map(one => one.text)[0]).toBe('why [31mred[0m here')
+  expect(rows?.map(one => one.tldr)).toEqual(['Short one.', '**', '0 bytes'])
+})
+
+test('C1 controls are dropped too, and a copied cut answer leaves out conClaude\'s note', () => {
+  expect(noControls('a\u009Bb\u0085c')).toBe('abc')
+  const cut = clipAnswer('x'.repeat(30_000))
+  expect(cut).toMatch(/Cut here/)
+  expect(withoutCutNote(cut)).toBe('x'.repeat(20_000))
+})
+
+test('with a terminal attached too, pressing a desktop card jumps instead of opening, so the shared pane keeps following', async ($, on) => {
+  const world = { files: new Map<string, string>(), id: { now: 's1' }, surface: 'desktop' as const, surfaces: ['desktop' as const, 'terminal' as const] }
+  const { clock, toasts } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'Reply.\nMore.'))
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeUndefined()
+  expect(toasts.length).toBe(1)
+})
+
+test('an answer that lands while its prompt is open shows up without another press', async ($, on) => {
+  const world = { files: new Map<string, string>(), id: { now: 's1' }, surface: 'desktop' as const }
+  const { clock } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  // A refusal gets no summary, so nothing else redraws the open prompt.
+  await $.turn.complete({ ...answer('t1', 'Arrived later.\nSecond line.'), reason: 'refusal', refusal: { category: null, explanation: null } })
+  await clock.advance(1000)
+  expect(await ui.find({ type: 'Markdown', text: /Arrived later\./ })).toBeDefined()
+})
+
+test('with a terminal attached too, a saved session\'s card still opens in the desktop pane', async ($, on) => {
+  const files = new Map([
+    [`${DIR}/s0.json`, savedFile('s0', [{ ...entry(1, 'old question', true), tldr: 'Old answer.', answerKey: 'k1' }])],
+    [`${DIR}/s0.answers.json`, JSON.stringify([['k1', 'The old full answer.']])],
+  ])
+  engine(on, { files, id: { now: 's1' }, surface: 'desktop', surfaces: ['desktop', 'terminal'] })
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /go to it in the transcript/ })).toBeUndefined()
+  await ui.press({ key: 'view' })
+  await ui.press({ key: 'open-s0' })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Markdown', text: /The old full answer\./ })).toBeDefined()
+})
+
+test('glob stars at a TL;DR\'s edges stay; leftover emphasis markers go', () => {
+  expect(plainInline('*.json files are now ignored')).toBe('*.json files are now ignored')
+  expect(plainInline('matched src/**')).toBe('matched src/**')
+  expect(plainInline('It works.*')).toBe('It works.')
+  expect(plainInline('Bold close**')).toBe('Bold close')
+})
+
+test('a pressed desktop card opens in the pane only when desktop is the sole surface', async ($, on) => {
+  const world = { files: new Map<string, string>(), id: { now: 's1' }, surface: 'desktop' as const, surfaces: ['desktop', 'vscode'] as ('terminal' | 'desktop')[] }
+  const { clock } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeUndefined()
 })

@@ -1,6 +1,6 @@
 # conClaude
 
-![tests](https://img.shields.io/badge/tests-51%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
+![tests](https://img.shields.io/badge/tests-59%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
 
 conClaude is a list of every prompt you sent Claude, with the TL;DR of each answer.
 
@@ -71,7 +71,7 @@ Press a prompt to jump to it, or Tab to it and press Enter.
 
 The desktop app gets its own layout. Each prompt is a card: a small blue number and the prompt as its label, then the full TL;DR as the headline, then a green ✓ and when you sent it. The TL;DR is the point of the list; open a prompt only when you want the whole answer. A prompt that isn't done says so in a colored word instead of the ✓: Queued, Working, Interrupted, Error. The search field is always there; Enter opens the match. Clear is a quiet link and asks first, naming how many prompts go.
 
-The app doesn't let plugins scroll its transcript, so pressing a prompt opens it in the pane instead: your full prompt, then Claude's full answer as Markdown. Long answers open at about 6,000 characters, with a button for the rest. Previous and Next (`p`, `n`) step through the list, `b` goes back to the prompt you came from, `c` copies the answer.
+The app doesn't let plugins scroll its transcript, so pressing a prompt opens it in the pane instead (with a terminal attached to the same session, it jumps there as in the terminal): your full prompt, then Claude's full answer as Markdown. Long answers open at about 6,000 characters, with a button for the rest. Previous and Next (`p`, `n`) step through the list, `b` goes back to the prompt you came from, `c` copies the answer.
 
 Minimized to a widget, the pane shows the prompt count and the newest TL;DR.
 

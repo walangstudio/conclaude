@@ -10,7 +10,7 @@ export type Asked = {
   answerKey?: string
 }
 
-export type SummaryJob = { turnId: string; answer: string; sessionId: string }
+export type SummaryJob = { turnId: string; answer: string; sessionId: string; tldr?: string }
 
 export type SavedSession = { version: 1; sessionId: string; cwd: string; savedAt: number; asked: Asked[] }
 
@@ -19,6 +19,7 @@ export type SavedMeta = { sessionId: string; cwd: string; savedAt: number; count
 export type PaneView = {
   mode: 'current' | 'saved' | 'detail'
   query?: string
+  search?: string
   confirm?: 'clear' | 'delete'
   detail?: SavedSession
   open?: { id: number; isFull?: boolean }
@@ -40,6 +41,7 @@ declare module 'claude-code' {
       session: string | null
       isDirty: boolean
       locked: string | null
+      answersVersion: number
     }
   }
 }
