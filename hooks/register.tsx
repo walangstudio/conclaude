@@ -278,6 +278,11 @@ async function canOpenInPane($: EngineInterface) {
 
 async function dropAnswers($: EngineInterface, dir: string, sessionId: string) {
   const path = answersOf(dir, sessionId)
+  // Copies moved aside as `.bad` hold answers too, so they go with the session.
+  const prefix = `${path.slice(dir.length + 1)}.`
+  for (const entry of (await $.fs.exists(dir)) ? await $.fs.list(dir) : []) {
+    if (entry.kind === 'file' && entry.name.startsWith(prefix) && entry.name.endsWith('.bad')) await $.fs.write(`${dir}/${entry.name}`, DELETED)
+  }
   if (!(await $.fs.exists(path)) || (await $.fs.read(path).then(text => text === DELETED, () => false))) return
   await $.fs.write(path, DELETED)
   await update($, answersVersion, n => n + 1)
@@ -848,7 +853,7 @@ export const register: Register = on => {
         const owner = v.mode === 'detail' && v.detail ? v.detail.sessionId : sessionId
         const UNREADABLE = Symbol('unreadable')
         const found = owner && dir && one.answerKey
-          ? await (owner === sessionId ? cachedAnswers($, dir, owner, await read($, answersVersion)) : serial(() => readAnswers($, dir, owner))).then(list => list.find(([id]) => id === one.answerKey)?.[1], () => UNREADABLE)
+          ? await cachedAnswers($, dir, owner, await read($, answersVersion)).then(list => list.find(([id]) => id === one.answerKey)?.[1], () => UNREADABLE)
           : undefined
         const answer = typeof found === 'string' ? found : undefined
         const shown = answer && !v.open.isFull ? previewOf(answer) : answer

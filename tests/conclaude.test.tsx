@@ -691,6 +691,10 @@ test('an unreadable answers file never locks the session', async ($, on) => {
   await clock.advance(1000)
   expect([...files].filter(([name]) => /\/s1\.answers\.json\.\d+\.bad$/.test(name)).map(([, text]) => text)).toEqual(['{not json'])
   expect(JSON.parse(files.get(`${DIR}/s1.answers.json`)!)).toEqual([['t2', 'Hello.']])
+  await ui.press({ key: 'clear' })
+  await ui.press({ key: 'yes' })
+  await clock.advance(1000)
+  expect([...files].filter(([name]) => /\/s1\.answers\.json/.test(name)).map(([, text]) => text)).toEqual(['{"deleted":true}', '{"deleted":true}'])
 })
 
 test('a reply\'s own TL;DR shows as plain text, and a bare label or inline code line is not taken for one', () => {

@@ -14,7 +14,7 @@ Find  Saved  Clear  Close
 ────────────────────────────────────────
 10 why is CI red
    ✓ Two flaky tests failed; retry passed
-     after pinning Node. · 13:41 · 2m 5s
+   after pinning Node. · 13:41 · 2m 5s
 11 rename Foo to Bar across the repo
    ↳ …summarizing
 12 add retries to the uploader
