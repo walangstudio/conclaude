@@ -109,7 +109,7 @@ test('a short prompt never takes the row of a longer one that contains it', () =
   const landed = attachRow(list, '<queued>yes, and also fix the docs</queued>', 'u2', 't1')
   expect(landed.map(one => one.uuid)).toEqual([undefined, 'u2'])
   expect(attachRow(landed, 'yes', 'u1', 't1')[0]?.uuid).toBe('u1')
-  expect(attachRow([{ id: 1, text: 'why [31mred here', isIdle: false }], 'why \x1b[31mred here', 'u9', 't1')[0]?.uuid).toBe('u9')
+  expect(attachRow([{ id: 1, text: 'why red here', isIdle: false }], 'why \x1b[31mred here', 'u9', 't1')[0]?.uuid).toBe('u9')
 })
 
 test('a turn stamps only the idle prompt that started it, not older strays', () => {
@@ -697,7 +697,7 @@ test('a reply\'s own TL;DR shows as plain text, and a bare label or inline code 
   expect(ownTldr('Body.\nTL;DR: **Done.** See `src/app.ts` and [the docs](http://x).')).toBe('Done. See src/app.ts and the docs.')
   expect(ownTldr('Body.\n**TL;DR:**\n- a\n- b')).toBeUndefined()
   expect(ownTldr('```npm test``` runs the suite.\nTL;DR: real one')).toBe('real one')
-  expect(noControls('\x1b[31mred\r\nnext\ttab')).toBe('[31mred\nnext\ttab')
+  expect(noControls('\x1b[31mred\x1b[0m\r\nnext\ttab \x1b]0;title\x07done')).toBe('red\nnext\ttab done')
 })
 
 test('clearing before the first autosave leaves no answer on disk', async ($, on) => {
@@ -763,7 +763,7 @@ test('plain-text TL;DRs keep code, globs and names as written, and drop control 
   await $.turn.complete(answer('t1', '\x1b[31mFAIL\x1b[0m auth.test'))
   await clock.advance(1000)
   await clock.advance(1000)
-  expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('[31mFAIL[0m auth.test')
+  expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('FAIL auth.test')
 })
 
 test('a prompt with pasted escapes still finds its turn; italic, markup-only and NUL replies get sane TL;DRs', async ($, on) => {
@@ -781,7 +781,7 @@ test('a prompt with pasted escapes still finds its turn; italic, markup-only and
   await clock.advance(1000)
   await clock.advance(1000)
   const rows = parseSaved(files.get(`${DIR}/s1.json`)!)?.asked
-  expect(rows?.map(one => one.text)[0]).toBe('why [31mred[0m here')
+  expect(rows?.map(one => one.text)[0]).toBe('why red here')
   expect(rows?.map(one => one.tldr)).toEqual(['Short one.', '**', '0 bytes'])
 })
 
@@ -843,7 +843,7 @@ test('glob stars at a TL;DR\'s edges stay; leftover emphasis markers go', () => 
   expect(plainInline('Bold close**')).toBe('Bold close')
 })
 
-test('a pressed desktop card opens in the pane only when desktop is the sole surface', async ($, on) => {
+test('a pressed desktop card opens in the pane when no terminal shares the session, whatever else does', async ($, on) => {
   const world = { files: new Map<string, string>(), id: { now: 's1' }, surface: 'desktop' as const, surfaces: ['desktop', 'vscode'] as ('terminal' | 'desktop')[] }
   const { clock } = engine(on, world)
   await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
@@ -851,5 +851,13 @@ test('a pressed desktop card opens in the pane only when desktop is the sole sur
   await clock.advance(1000)
   const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
   await ui.press({ key: 'open-1' })
-  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeDefined()
+})
+
+test('a copied cut answer drops only the fence conClaude added, never one Claude wrote', () => {
+  const insideCode = clipAnswer(`\`\`\`ts\n${'b'.repeat(30_000)}`)
+  expect(withoutCutNote(insideCode)).toBe(`\`\`\`ts\n${'b'.repeat(19_994)}`)
+  // Claude's own closing fence ends exactly at the 20k cut: nothing is added, so nothing is taken.
+  const closedByClaude = clipAnswer(`${'a'.repeat(19_990)}\n\`\`\`\nx\n\`\`\`${'\nmore'.repeat(5)}`)
+  expect(withoutCutNote(closedByClaude)).toBe(`${'a'.repeat(19_990)}\n\`\`\`\nx\n\`\`\``)
 })

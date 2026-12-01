@@ -268,11 +268,12 @@ async function rowsOf($: EngineInterface, dir: string, sessionId: string) {
   return (await $.fs.exists(path)) ? parseSaved(await $.fs.read(path))?.asked ?? [] : []
 }
 
-// The pane's view is shared by every surface, so a prompt opens in it only when no terminal shares it too.
+// The pane's view is shared by every surface. A prompt opens in it only where the jump can't happen and no terminal
+// shares the session: there the jump works, and the terminal pane, which can't show an opened prompt, keeps following.
 // Older engines may lack surfaces(); they are terminal-only.
-async function isDesktopOnly($: EngineInterface) {
+async function canOpenInPane($: EngineInterface) {
   const surfaces: readonly string[] = await Promise.resolve().then(() => $.session.surfaces()).catch(() => ['terminal'])
-  return surfaces.length > 0 && surfaces.every(surface => surface === 'desktop')
+  return surfaces.includes('desktop') && !surfaces.includes('terminal')
 }
 
 async function dropAnswers($: EngineInterface, dir: string, sessionId: string) {
@@ -381,9 +382,10 @@ async function isPaneShown($: EngineInterface) {
 // An opened prompt that has left the list no longer holds the pane.
 async function followEnd($: EngineInterface) {
   const v = await read($, view)
-  const isReading = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id)
+  // An `open` left from before a terminal attached must not hold the terminal pane still.
+  const isReading = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id) && (await canOpenInPane($))
   // Desktop search holds the view only when no other surface shares it and would stop following for a filter it doesn't show.
-  const isSearching = v.query !== undefined || (v.search !== undefined && (await isDesktopOnly($)))
+  const isSearching = v.query !== undefined || (v.search !== undefined && (await canOpenInPane($)))
   if (v.mode !== 'current' || isSearching || v.confirm || isReading || !(await isPaneShown($))) return
   await $.ui.scroll({ in: PANE, to: 'end' })
 }
@@ -438,14 +440,25 @@ const closeFence = (text: string) => {
 }
 
 // Pane text takes no control characters but tab and newline; a pasted terminal escape would get the tree refused.
-export const noControls = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, '')
+export const noControls = (text: string) => text
+  .replace(/\x1B\[[0-?]*[ -\/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
+  .replace(/\r\n?/g, '\n')
+  .replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, '')
 
+// A closing fence Claude wrote at the cut looks like one conClaude adds, so the note itself says which it was.
 const CUT_NOTE = `\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
-export const withoutCutNote = (answer: string) => (answer.endsWith(CUT_NOTE) ? answer.slice(0, -CUT_NOTE.length) : answer)
+const CUT_IN_CODE_NOTE = `\n\n*(Cut here, inside a code block: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
+export const withoutCutNote = (answer: string) =>
+  answer.endsWith(CUT_IN_CODE_NOTE) ? answer.slice(0, -CUT_IN_CODE_NOTE.length).replace(/\n(`{3,}|~{3,})$/, '')
+  : answer.endsWith(CUT_NOTE) ? answer.slice(0, -CUT_NOTE.length)
+  : answer
 
 export const clipAnswer = (raw: string) => {
   const answer = noControls(raw)
-  return answer.length <= MAX_ANSWER ? answer : `${closeFence(cutAt(answer, MAX_ANSWER))}${CUT_NOTE}`
+  if (answer.length <= MAX_ANSWER) return answer
+  const cut = cutAt(answer, MAX_ANSWER)
+  const closed = closeFence(cut)
+  return `${closed}${closed === cut ? CUT_NOTE : CUT_IN_CODE_NOTE}`
 }
 
 // The rest of a cut answer is always worth a button: at least SLACK characters of it.
@@ -496,7 +509,7 @@ async function runCommand($: EngineInterface, e: CommandRunInput) {
   // With a terminal attached too, nothing falls back: the terminal pane can't show an opened prompt, and would stop following.
   const problem = await jumpTo($, one)
   if (!problem) return { text: `jumped to prompt ${one.id}` }
-  if (!(await isDesktopOnly($))) return { text: problem === NO_SCROLL ? NO_SCROLL_TEXT : problem }
+  if (!(await canOpenInPane($))) return { text: problem === NO_SCROLL ? NO_SCROLL_TEXT : problem }
   await update($, view, (): PaneView => ({ mode: 'current', open: { id: one.id } }))
   await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
   void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
@@ -673,7 +686,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const sessionId = await read($, session)
     const dir = await sessionsDir($)
-    const canOpen = isDesktop && (await isDesktopOnly($))
+    const canOpen = isDesktop && (await canOpenInPane($))
 
     // A minimized desktop pane is read at a glance and may take no clicks: the count, and the newest TL;DR.
     if (e.props.placement === 'widget') {
@@ -775,9 +788,11 @@ export const register: Register = on => {
 
     const jump = async (one: Asked) => {
       // A saved session's rows aren't in the live transcript, so on desktop they always open in the pane.
-      if (isDesktop && (v.mode === 'detail' || canOpen)) return openPrompt(one)
+      if (isDesktop && v.mode === 'detail') return openPrompt(one)
       const problem = await jumpTo($, one)
-      if (problem) toast(problem === NO_SCROLL ? NO_SCROLL_TEXT : problem)
+      if (!problem) return
+      if (isDesktop && (await canOpenInPane($))) return openPrompt(one)
+      toast(problem === NO_SCROLL ? NO_SCROLL_TEXT : problem)
     }
 
     const loadSaved = async () => {
@@ -991,7 +1006,7 @@ export const register: Register = on => {
           )}
           <Box flexDirection="column" gap="sm">
             {metas.map((meta, at) => (
-              <Box key={`saved-${meta.sessionId}`} flexDirection="column" borderStyle="round" borderColor="subtle" hover={{ borderColor: 'suggestion' }} paddingX="sm" gap="xs">
+              <Box key={`saved-${meta.sessionId}`} flexDirection="column" borderStyle="round" borderColor="subtle" paddingX="sm" gap="xs">
                 <Button key={`open-${meta.sessionId}`} plain label={oneLine(meta.title, 200)} hover={{ underline: true }} autoFocus={at === 0 ? true : undefined} onPress={() => void open(meta)}>
                   <Text weight="semibold">{oneLine(meta.title, Math.max(8, width - 6))}</Text>
                 </Button>
@@ -1074,7 +1089,7 @@ export const register: Register = on => {
           ? (
             <Box flexDirection="column" gap="sm">
               {list.length > 0 && Input && <Input key="find-input" placeholder="Search, or #12" submitLabel="Open" value={v.search ?? ''}
-                onInput={(value: string) => void setView({ mode: 'current', search: value || undefined })} onSubmit={submit} />}
+                onInput={(value: string) => void update($, view, (now): PaneView => ({ ...now, mode: 'current', search: value || undefined }))} onSubmit={submit} />}
               {actions(
                 action('view', 'v', 'Saved sessions', toSaved),
                 list.length > 0 && <Button key="clear" hotkey="x" plain label="Clear list…" onPress={toClear} />,
