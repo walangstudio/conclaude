@@ -7,6 +7,7 @@ export type Asked = {
   tldr?: string
   at?: number
   tookMs?: number
+  answerKey?: string
 }
 
 export type SummaryJob = { turnId: string; answer: string; sessionId: string }
@@ -20,6 +21,8 @@ export type PaneView = {
   query?: string
   confirm?: 'clear' | 'delete'
   detail?: SavedSession
+  open?: { id: number; isFull?: boolean }
+  seen?: number
 }
 
 export type PaneStatus = { text: string }

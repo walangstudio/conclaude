@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { attachRow, dayLabel, endNote, fillTldr, filterAsked, isRowOf, oneLine, parseSaved, stamp, stampTurn, tldrColor, took } from '../hooks/register'
+import { attachRow, dayLabel, ownTldr, endNote, fillTldr, filterAsked, clipAnswer, isRowOf, isShortReply, noControls, oneLine, parseSaved, previewOf, addAnswer, parseAnswers, stamp, stampTurn, stateOf, tldrColor, took } from '../hooks/register'
 
 const PANE = {
   component: 'Pane',
@@ -15,7 +15,7 @@ const DIR = 'C:/Users/t/.conclaude/sessions'
 const norm = (path: string) => path.replace(/\\/g, '/')
 const RUN = { command: 'conClaude', origin: COMPOSER, presentation: { isFullscreen: true, columns: 160 } } as const
 
-type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean }
+type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean; surface?: 'terminal' | 'desktop' }
 
 const engine = (on: On, world: Partial<World> = {}) => {
   const files = world.files ?? new Map<string, string>()
@@ -41,6 +41,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
   on('ui.copy', () => ({ value: { isCopied: true } }))
   on('session.id', () => ({ value: id.now }))
   on('session.cwd', () => ({ value: 'F:/projs/api' }))
+  on('session.surfaces', () => ({ value: [world.surface ?? 'terminal'] }))
   on('fs.exists', (_$, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
   on('fs.read', (_$, e) => {
     const text = files.get(norm(e.path))
@@ -61,7 +62,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
   on('model.complete', (_$, e) => ({
     value: world.isHaikuUp === false
       ? { isAnswered: false, reason: 'empty-reply', usage: USAGE }
-      : { isAnswered: true, text: `Haiku: ${String(e.prompt).slice(0, 5)}`, usage: USAGE },
+      : { isAnswered: true, text: `Haiku: ${String(e.prompt).replace(/^<reply>\n/, '').slice(0, 5)}`, usage: USAGE },
   }))
   on('ui.scroll', (_$, e) => {
     scrolled.push(JSON.stringify(e))
@@ -181,7 +182,7 @@ test('dayLabel says today, yesterday, or the date', () => {
   expect(dayLabel(new Date(2026, 9, 6, 23, 59).getTime(), new Date(2026, 9, 7, 0, 30).getTime())).toBe('yesterday')
 })
 
-test('prompts list in order; Haiku writes each TL;DR off the turn; the list autosaves', async ($, on) => {
+test('prompts list in order; the reply\'s own TL;DR line wins, else Haiku writes one off the turn; the list autosaves', async ($, on) => {
   const { clock, files } = engine(on)
   await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
 
@@ -195,16 +196,16 @@ test('prompts list in order; Haiku writes each TL;DR off the turn; the list auto
   await $.prompt.submit({ text: 'also add a test', wait: false, origin: COMPOSER })
   expect(await ui.find({ type: 'Text', text: /queued/ })).toBeDefined()
   await $.turn.start({ text: 'also add a test', turnId: 't2' })
-  await $.turn.complete(answer('t2', 'Added tests/auth.test.ts covering it.'))
+  await $.turn.complete(answer('t2', 'Added tests/auth.test.ts covering it.\nAll pass.'))
   await clock.advance(1000)
   await clock.advance(1000)
 
   expect(await ui.find({ type: 'Button', key: 'jump-1', text: /^fix the login bug$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /↳ Haiku: Done\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ Fixed the null check in auth\./ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^ · \d\d:\d\d · 0s$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /↳ Haiku: Added/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ Haiku: Added/ })).toBeDefined()
   const file = parseSaved(files.get(`${DIR}/s1.json`)!)
-  expect(file?.asked.map(one => one.tldr)).toEqual(['Haiku: Done.', 'Haiku: Added'])
+  expect(file?.asked.map(one => one.tldr)).toEqual(['Fixed the null check in auth.', 'Haiku: Added'])
 })
 
 test('each prompt shows how long it waited for its answer, queued time included', async ($, on) => {
@@ -264,7 +265,7 @@ test('a summary that finishes after a session switch lands in the old session fi
   await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
   await $.turn.start({ text: 'q', turnId: 't1' })
-  await $.turn.complete(answer('t1', 'Reply text.'))
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
   id.now = 's2'
   await clock.advance(1000)
   await clock.advance(1000)
@@ -349,7 +350,7 @@ test('saved view lists other sessions, opens one read-only, copies its resume co
   await ui.press({ key: 'view' })
   expect(await ui.find({ type: 'Text', text: /Saved · 1 session$/ })).toBeDefined()
   await ui.press({ key: 'open-s0' })
-  expect(await ui.find({ type: 'Text', text: /↳ Added backoff\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ Added backoff\./ })).toBeDefined()
   expect(await ui.find({ type: 'Button', text: /add retries/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^claude --resume s0$/ })).toBeDefined()
   await ui.press({ key: 'copy' })
@@ -366,7 +367,7 @@ test('a prompt sent right after a session switch files under the new session; sw
   await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
   await $.turn.start({ text: 'q', turnId: 't1' })
-  await $.turn.complete(answer('t1', 'Reply text.'))
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
   id.now = 's2'
   await $.prompt.submit({ text: 'other', wait: false, origin: COMPOSER })
   id.now = 's1'
@@ -374,8 +375,10 @@ test('a prompt sent right after a session switch files under the new session; sw
   await clock.advance(1000)
 
   expect(parseSaved(files.get(`${DIR}/s2.json`)!)?.asked.map(one => one.text)).toEqual(['other'])
+  expect(JSON.parse(files.get(`${DIR}/s1.answers.json`)!)).toEqual([['t1', 'Reply text.\nWith a second line.']])
+  expect(files.has(`${DIR}/s2.answers.json`)).toBe(false)
   const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
-  expect(await ui.find({ type: 'Text', text: /↳ Haiku: Reply/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ Haiku: Reply/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'jump-2', text: /back/ })).toBeDefined()
 })
 
@@ -386,7 +389,7 @@ test('a turn that ends after a switch sends its summary to the session it starte
   await $.turn.start({ text: 'q', turnId: 't1' })
   id.now = 's2'
   await $.prompt.submit({ text: 'other', wait: false, origin: COMPOSER })
-  await $.turn.complete(answer('t1', 'Reply text.'))
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
   await clock.advance(1000)
 
   expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('Haiku: Reply')
@@ -402,10 +405,10 @@ test('leaving and returning mid-turn keeps the turn; an interrupted turn after a
   await $.prompt.submit({ text: 'other', wait: false, origin: COMPOSER })
   id.now = 's1'
   await $.prompt.submit({ text: 'back', wait: false, origin: COMPOSER })
-  await $.turn.complete(answer('t1', 'Reply text.'))
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
   await clock.advance(1000)
   const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
-  expect(await ui.find({ type: 'Text', text: /↳ Haiku: Reply/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ Haiku: Reply/ })).toBeDefined()
 
   await $.turn.start({ text: 'back', turnId: 't2' })
   id.now = 's2'
@@ -471,11 +474,277 @@ test('plugin prompts and dropped prompts stay out, an interrupted turn says so',
 
 test('a prompt with no transcript row yet toasts instead of jumping', async ($, on) => {
   const { scrolled, toasts } = engine(on)
-  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
   await $.prompt.submit({ text: 'hello', wait: false, origin: COMPOSER })
-  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
   await ui.press({ key: 'jump-1' })
   expect(scrolled.length).toBe(0)
   expect(toasts).toContain('that prompt is not in the transcript yet')
 })
 
+
+test('on desktop, pressing a prompt opens its full prompt and answer in the pane, and Back returns', async ($, on) => {
+  const { clock, files, scrolled } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'explain the auth flow', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'explain the auth flow', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'The token is checked first.\nThen the session loads.'))
+  await clock.advance(1000)
+
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /─/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Done$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Haiku: The t$/ })).toBeDefined()
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', text: /The token is checked first\./ })).toBeDefined()
+  expect(scrolled.some(one => one.includes('requestId'))).toBe(false)
+  expect(files.get(`${DIR}/s1.json`)!).not.toContain("checked first")
+  expect(JSON.parse(files.get(`${DIR}/s1.answers.json`)!)).toEqual([['t1', 'The token is checked first.\nThen the session loads.']])
+
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 1$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'open-1' })).toBeDefined()
+})
+
+test('on desktop, a prompt still running opens with a note instead of an answer', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'still going', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'still going', turnId: 't1' })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /^Working$/ })).toBeDefined()
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Text', text: /^Claude is answering$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'copy-answer' })).toBeUndefined()
+})
+
+test('a one-line reply is its own TL;DR, without a model call', async ($, on) => {
+  const { clock, files } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'reply with one', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'reply with one', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'one'))
+  await clock.advance(1000)
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /^one$/ })).toBeDefined()
+  expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('one')
+})
+
+test('long answers open cut at a paragraph, and a cut code fence is closed', () => {
+  const para = 'x'.repeat(4000)
+  expect(previewOf('short')).toBe('short')
+  expect(previewOf(`${para}\n\n${'y'.repeat(5000)}`)).toBe(para)
+  const fenced = previewOf(`${'a'.repeat(3500)}\n\`\`\`ts\n${'b'.repeat(6000)}\n\`\`\``)
+  expect(fenced.endsWith('\n```')).toBe(true)
+  expect(isShortReply('one')).toBe(true)
+  expect(isShortReply('one\ntwo')).toBe(false)
+  expect(stateOf({ id: 1, text: 'a', isIdle: true }).word).toBe('Queued')
+  expect(stateOf({ id: 1, text: 'a', isIdle: true, turnId: 't' }).word).toBe('Working')
+  expect(stateOf({ id: 1, text: 'a', isIdle: true, tldr: '(interrupted)' }).word).toBe('Interrupted')
+  expect(stateOf({ id: 1, text: 'a', isIdle: true, tldr: '(max_tokens)' }).note).toBe('Ended: max_tokens')
+})
+
+test('on desktop, /conClaude <n> opens the prompt in the pane, Next steps through, and a session switch closes it', async ($, on) => {
+  const world = { surface: 'desktop' as const, id: { now: 's1' } }
+  const { clock } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  for (const [text, turnId] of [['first', 't1'], ['second', 't2']] as const) {
+    await $.prompt.submit({ text, wait: false, origin: COMPOSER })
+    await $.turn.start({ text, turnId })
+    await $.turn.complete(answer(turnId, `${text} answer.\nMore.`))
+  }
+  await clock.advance(1000)
+  expect((await $.command.run({ ...RUN, args: '1' })).text).toBe('opened prompt 1 in the pane')
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /^1 of 2$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'previous' })).toBeUndefined()
+  await ui.press({ key: 'next' })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 2$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', text: /second answer\./ })).toBeDefined()
+
+  world.id.now = 's2'
+  await clock.advance(1000)
+  for (const text of ['a', 'b']) await $.prompt.submit({ text, wait: false, origin: COMPOSER })
+  expect(await ui.find({ type: 'Text', text: /^Prompt 2$/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'open-2' })).toBeDefined()
+})
+
+test('a one-line reply shaped like a state stays a plain TL;DR', async ($, on) => {
+  const { clock, files } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'anything?', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'anything?', turnId: 't1' })
+  await $.turn.complete(answer('t1', '(none)'))
+  await clock.advance(1000)
+  await clock.advance(1000)
+  const row = parseSaved(files.get(`${DIR}/s1.json`)!)!.asked[0]!
+  expect(row.tldr).toBe('"(none)"')
+  expect(stateOf(row).word).toBe('Done')
+})
+
+test('a cut fence is closed with its own marker, tildes and indented fences included', () => {
+  const tilde = previewOf(`${'a'.repeat(3500)}\n~~~~\n${'b'.repeat(6000)}\n~~~~`)
+  expect(tilde.endsWith('\n~~~~')).toBe(true)
+  const indented = previewOf(`${'a'.repeat(3500)}\n1. step\n   \`\`\`ts\n${'b'.repeat(6000)}\n   \`\`\``)
+  expect(indented.endsWith('\n```')).toBe(true)
+  const closed = previewOf(`\`\`\`\nx\n\`\`\`\n${'a'.repeat(4000)}\n\n${'y'.repeat(5000)}`)
+  expect(closed.endsWith('```')).toBe(false)
+})
+
+test('answers stay out of the session file, come back on resume, and are not listed as sessions', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = { files, id: { now: 's1' } }
+  const { clock } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'explain it', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'explain it', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'Long answer.\nSecond line.'))
+  await clock.advance(1000)
+  await clock.advance(1000)
+  world.id.now = 's2'
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'view' })
+  expect(await ui.find({ type: 'Text', text: /^1 session$/ })).toBeDefined()
+  world.id.now = 's1'
+  await clock.advance(1000)
+  await ui.press({ key: 'view' })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Markdown', text: /Long answer\./ })).toBeDefined()
+})
+
+test('answers keep the newest that fit the budget, cut answers close their fence, and a fence with an info string does not close one', () => {
+  const big = 'x'.repeat(700_000)
+  expect(['t1', 't2', 't3'].reduce((list, id) => addAnswer(list, id, `${big}${id}`), [] as [string, string][]).map(([id]) => id)).toEqual(['t3'])
+  expect(parseAnswers('[["t3","hi"]]')).toEqual([['t3', 'hi']])
+  expect(parseAnswers('{"deleted":true}')).toEqual([])
+  expect(() => parseAnswers('not json')).toThrow()
+  const clipped = clipAnswer(`\`\`\`ts\n${'b'.repeat(30_000)}`)
+  expect(clipped).toMatch(/\n```\n\n\*\(Cut here/)
+  const nested = previewOf(`${'a'.repeat(3500)}\n\`\`\`\`md\n\`\`\`js\n${'b'.repeat(6000)}\n\`\`\`\`\n`)
+  expect(nested.endsWith('\n````')).toBe(true)
+})
+
+test('the reply\'s own TL;DR line is found in its usual shapes', async () => {
+  expect(ownTldr('Body.\n\n**TL;DR:** It works.')).toBe('It works.')
+  expect(ownTldr('Body.\nTL;DR: plain line')).toBe('plain line')
+  expect(ownTldr('Body.\n**TL;DR**: bold label')).toBe('bold label')
+  expect(ownTldr('No summary here.')).toBeUndefined()
+  expect(ownTldr(`TL;DR: ${'a'.repeat(400)}`)!.length).toBe(300)
+})
+
+test('the terminal pane keeps its text layout: rule, ✓ TL;DR, Find, Close, and jump buttons, none of the desktop parts', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'explain dns', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'explain dns', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'Long body.\n**TL;DR:** DNS maps names to addresses.'))
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /^─+$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓ DNS maps names to addresses\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'jump-1' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'find' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'close' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'open-1' })).toBeUndefined()
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^This session$/ })).toBeUndefined()
+})
+
+test('a TL;DR line needs its colon and must sit outside code blocks', () => {
+  expect(ownTldr('TLDR mode is on by default.\nMore.')).toBeUndefined()
+  expect(ownTldr('Real end.\n```\nTL;DR: quoted\n```\nAfter.')).toBeUndefined()
+  expect(ownTldr('**TL;DR:** mine\n```\nTL;DR: quoted\n```')).toBe('mine')
+})
+
+test('an answer is kept once per turn, and a turn answered again moves to the newest', () => {
+  const list = addAnswer(addAnswer(addAnswer([], 't1', 'one'), 't2', 'two'), 't1', 'again')
+  expect(list).toEqual([['t2', 'two'], ['t1', 'again']])
+})
+
+test('in the terminal, a fence with an info string never closes one, and CRLF replies keep their TL;DR', () => {
+  expect(ownTldr('Shown:\n````md\n```js\nx\n```\nTL;DR: example text\n````\nTL;DR: mine')).toBe('mine')
+  expect(ownTldr('Body.\r\nTL;DR: crlf line\r\nMore.\r\n')).toBe('crlf line')
+})
+
+test('an unreadable answers file never locks the session', async ($, on) => {
+  const files = new Map<string, string>()
+  const world = { files, id: { now: 's1' } }
+  const { clock } = engine(on, world)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'hi', wait: false, origin: COMPOSER })
+  await clock.advance(1000)
+  world.id.now = 's2'
+  await clock.advance(1000)
+  files.set(`${DIR}/s1.answers.json`, '{not json')
+  world.id.now = 's1'
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  expect(await ui.find({ type: 'Button', key: 'open-1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Autosave problem/ })).toBeUndefined()
+  await $.prompt.submit({ text: 'again', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'again', turnId: 't2' })
+  await $.turn.complete(answer('t2', 'Hello.'))
+  await clock.advance(1000)
+  expect(files.get(`${DIR}/s1.answers.json.bad`)).toBe('{not json')
+  expect(JSON.parse(files.get(`${DIR}/s1.answers.json`)!)).toEqual([['t2', 'Hello.']])
+})
+
+test('a reply\'s own TL;DR shows as plain text, and a bare label or inline code line is not taken for one', () => {
+  expect(ownTldr('Body.\nTL;DR: **Done.** See `src/app.ts` and [the docs](http://x).')).toBe('Done. See src/app.ts and the docs.')
+  expect(ownTldr('Body.\n**TL;DR:**\n- a\n- b')).toBeUndefined()
+  expect(ownTldr('```npm test``` runs the suite.\nTL;DR: real one')).toBe('real one')
+  expect(noControls('\x1b[31mred\r\nnext\ttab')).toBe('[31mred\nnext\ttab')
+})
+
+test('clearing before the first autosave leaves no answer on disk', async ($, on) => {
+  const { clock, files } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'Secret answer.\nMore.'))
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'clear' })
+  await ui.press({ key: 'yes' })
+  await clock.advance(1000)
+  expect(files.get(`${DIR}/s1.answers.json`) ?? '{"deleted":true}').toBe('{"deleted":true}')
+})
+
+test('a minimized desktop pane shows the count and the newest TL;DR, nothing to press', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  await $.turn.complete(answer('t1', 'Short reply.'))
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE, props: { ...PANE.props, placement: 'widget' } })
+  expect(await ui.find({ type: 'Text', text: /^1 prompt$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^1\. Short reply\.$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+})
+
+test('the terminal shows a long TL;DR in full, never cut', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  const long = `Start ${'word '.repeat(40)}end of the summary.`
+  await $.prompt.submit({ text: 'summarize', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'summarize', turnId: 't1' })
+  await $.turn.complete(answer('t1', `Body.\nTL;DR: ${long}`))
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /✓ Start (word ){40}end of the summary\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /…/ })).toBeUndefined()
+})
+
+test('in the terminal, only a done row trades its ↳ for a ✓', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'stop me', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'stop me', turnId: 't1' })
+  await $.turn.complete({ ...answer('t1', ''), reason: 'aborted' })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /↳ \(interrupted\)/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /✓/ })).toBeUndefined()
+})
