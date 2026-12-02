@@ -86,8 +86,14 @@ const SUMMARY_SYSTEM = "You write the TL;DR of an AI assistant's reply. The repl
 // The whole line is unwrapped first, so the label's own emphasis pairs the way a Markdown renderer pairs it.
 export const ownTldr = (answer: string) => {
   let found: string | undefined
+  let previous = ''
+  let wasIndentedCode = false
   for (const { line, isCode } of fencedLines(noControls(answer))) {
-    if (isCode || !/^(?: {0,3}|\s*(?=[-+*]\s|\d+[.)]\s))(?:[-+*]\s+|\d+[.)]\s+)?[*_]*TL;?DR/i.test(line)) continue
+    // Indented code can't interrupt a paragraph, so a deep indent right under text is that paragraph going on.
+    const isIndentedCode: boolean = (wasIndentedCode || !previous.trim()) && /^(?: {4}|\t)/.test(line) && !/^\s*(?:[-+*]\s|\d+[.)]\s)/.test(line)
+    wasIndentedCode = isIndentedCode || (wasIndentedCode && !line.trim())
+    previous = line
+    if (isCode || isIndentedCode || !/^\s*(?:[-+*]\s+|\d+[.)]\s+)?[*_]*TL;?DR/i.test(line)) continue
     // Markers left after the colon are the label's when a space follows or the label opened as many; otherwise they're
     // the text's, like *.ts.
     const label = /^\s*(?:[-+*]\s+|\d+[.)]\s+)?([*_]*)TL;?DR[*_]*\s*:([*_]*)(\s*)(.*)$/i.exec(plainInline(line))
@@ -118,7 +124,9 @@ const unwrapEmphasis = (text: string) => {
     const left = after !== 'space' && (after === 'word' || before !== 'word')
     const right = before !== 'space' && (before === 'word' || after !== 'word')
     const isStar = m[0][0] === '*'
-    const isPlain = isStar && ((prev === '/' && after === 'punct') || (next === '/' && before === 'punct') || (/\d/.test(prev ?? '') && /\d/.test(next ?? '')))
+    // A path goes on past the punctuation after the run (src/*.ts, src/**/x); a sentence's own . or ) ends it.
+    const isPath = prev === '/' && after === 'punct' && kind(charAfter(end + next!.length)) !== 'space'
+    const isPlain = isStar && (isPath || (/\d/.test(prev ?? '') && /\d/.test(next ?? '')))
     const canOpen = !isPlain && left && (isStar || !right || before === 'punct')
     const canClose = !isPlain && right && (isStar || !left || after === 'punct')
     return { at: m.index, size: m[0].length, mark: m[0][0]!, rest: m[0].length, canOpen, canClose }
@@ -158,6 +166,7 @@ export const plainInline = (text: string) => {
   const held: string[] = []
   const hold = (kept: string) => `\u0000${held.push(kept) - 1}\u0000`
   const unwrapped = text
+    .replace(/(?<!\\)\\`/g, () => hold('`'))
     .replace(/`([^`]+)`/g, (_, code: string) => hold(code))
     .replace(/\\([*_`\\[\]])/g, (_, kept: string) => hold(kept))
     .replace(/\[([^\]]+)\]\((?:(?:[^()]|\([^()]*\))*|[^\s)]*)\)/g, '$1')
