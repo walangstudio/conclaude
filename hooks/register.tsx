@@ -651,7 +651,8 @@ export const register: Register = on => {
           const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId]))).then(rows => rows.some(one => one.turnId === turnId), () => undefined))
           // A file that can't be read now (held by antivirus, say) sends the job to the back for a later tick, so it
           // neither stalls the jobs behind it nor gets dropped by a write that would fail the same way. A file that
-          // stays unreadable lets the job through after a minute, so it can't sit in state for good.
+          // stays unreadable lets the job through after 60 tries (a minute or more), so it can't sit in state for good; its
+          // TL;DR is then lost.
           // shortcut: a file that turns busy after this check still loses its fill in write(); retry there if that bites.
           if (hasRow === undefined && (job.tries ?? 0) < 60) {
             await update($, jobs, list => [...list.filter(one => one.turnId !== turnId), { ...job, tries: (job.tries ?? 0) + 1 }])
