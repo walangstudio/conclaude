@@ -983,3 +983,16 @@ test('TL;DR labels read as a Markdown renderer pairs them; quoted lines are not 
   expect(ownTldr('Body.\n*TL;DR: done')).toBe('done')
   expect(plainInline('see **docs/** folder and snake_case_name')).toBe('see docs/ folder and snake_case_name')
 })
+
+test('emphasis follows CommonMark per line: code keeps its backslashes, the rule of 3 holds, indented code is not a label', () => {
+  expect(ownTldr('Body.\n**TL;DR:** fix `x\\_y` now')).toBe('fix x\\_y now')
+  expect(ownTldr('Body.\n*TL;DR: use x**2 here*')).toBe('use x**2 here')
+  expect(ownTldr('Body.\n**TL;DR: use x*y now**')).toBe('use x*y now')
+  expect(ownTldr('Example:\n\n    TL;DR: example text')).toBeUndefined()
+  expect(ownTldr('Body.\n\tTL;DR: tabbed')).toBeUndefined()
+  expect(plainInline('Pass **kwargs to f.\n\nUse foo** bar')).toBe('Pass **kwargs to f.\n\nUse foo** bar')
+  expect(ownTldr('Body.\nTL;DR: see **foo**/**bar**')).toBe('see foo/bar')
+  expect(ownTldr('Body.\nTL;DR:*.ts files lint clean')).toBe('*.ts files lint clean')
+  expect(ownTldr('Body.\nTL;DR: edit my_dir/_cache_ now')).toBe('edit my_dir/cache now')
+  expect(ownTldr('Body.\nTL;DR: ship 𝐀_x_𝐀 now')).toBe('ship 𝐀_x_𝐀 now')
+})
