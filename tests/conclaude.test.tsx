@@ -903,6 +903,13 @@ test('a saved session reopened after another process saved to it shows the new a
 test('TL;DR edge cases: parens in link URLs, a glob star at the end, bidi controls, escape-only replies', () => {
   expect(plainInline('see [docs](http://x.com/a_(b)) now')).toBe('see docs now')
   expect(plainInline('Use the glob foo*')).toBe('Use the glob foo*')
-  expect(noControls('a\u202Eb\u2028c')).toBe('abc')
+  expect(noControls('a\u202Eb\u2028c\u200Fd')).toBe('ab\ncd')
   expect(endNote('answer', '\x1b[0m\x07')).toBe('(no text reply)')
+})
+
+test('an italic TL;DR line loses its closing star; unbalanced link parens and escape-only replies stay sane', () => {
+  expect(ownTldr('Body.\n*TL;DR: Fixed 3 bugs*')).toBe('Fixed 3 bugs')
+  expect(ownTldr('Body.\n*TL;DR:* match foo*')).toBe('match foo*')
+  expect(plainInline('see [a](http://x/(b) now')).toBe('see a now')
+  expect(isShortReply('\x1b[0m\x07')).toBe(true)
 })

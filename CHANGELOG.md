@@ -15,6 +15,9 @@
 - In Claude Desktop, the divider under the header wrapped onto a second line.
 - A one-line reply like `(none)` no longer shows as an error state.
 - Prompts and answers drop control characters, so pasted terminal output can't break the pane.
+- TL;DRs keep link text when a URL holds parentheses, and a glob star at the end of the line. An italic `*TL;DR: ...*` line loses its closing star. A reply of only escape codes counts as no reply.
+- Bidi controls are dropped from prompts and answers, and line separators become line breaks.
+- Enter in an empty Desktop search does nothing. A restored prompt no longer shows a caption contradicting its note.
 
 ## [0.1.1] - 2026-10-08
 
