@@ -1088,3 +1088,20 @@ test('a fence opened on a nested list line is seen', () => {
   const fence = '`'.repeat(3)
   expect(ownTldr(`10. Setup\n    - ${fence}bash\n      TL;DR: inside\n      ${fence}\nTL;DR: mine`)).toBe('mine')
 })
+
+test('a summary whose session file stays busy gives up after a minute instead of retrying for good', async ($, on) => {
+  const busy = new Set<string>()
+  const { clock, id, summarized } = engine(on, { busy })
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  id.now = 's2'
+  await clock.advance(1000)
+  busy.add(`${DIR}/s1.json`)
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
+  for (let i = 0; i < 70; i++) await clock.advance(1000)
+  busy.clear()
+  await clock.advance(1000)
+  await clock.advance(1000)
+  expect(summarized).toEqual([])
+})

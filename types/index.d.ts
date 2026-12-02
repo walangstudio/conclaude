@@ -10,7 +10,7 @@ export type Asked = {
   answerKey?: string
 }
 
-export type SummaryJob = { turnId: string; answer: string; sessionId: string; tldr?: string }
+export type SummaryJob = { turnId: string; answer: string; sessionId: string; tldr?: string; tries?: number }
 
 export type SavedSession = { version: 1; sessionId: string; cwd: string; savedAt: number; asked: Asked[] }
 

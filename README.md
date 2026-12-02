@@ -1,6 +1,6 @@
 # conClaude
 
-![tests](https://img.shields.io/badge/tests-80%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
+![tests](https://img.shields.io/badge/tests-81%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
 
 conClaude is a list of every prompt you sent Claude, with the TL;DR of each answer.
 
