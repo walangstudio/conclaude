@@ -4,8 +4,8 @@
 
 ### Added
 - Claude Desktop gets its own pane layout: cards that lead with the TL;DR under a small prompt label, an always-visible search field, native buttons, bordered confirm dialogs naming what they remove. Color only means something: a blue number, a green ✓ when done, a colored word for any other state.
-- In Claude Desktop, pressing a prompt (or `/conClaude <n>`, or Enter in find) opens it in the pane: the full prompt and Claude's full answer as Markdown, with Back, Copy answer, and Previous/Next. Back returns focus to the prompt you came from. The app doesn't let plugins scroll its transcript. With another surface attached to the same session (a terminal), pressing a prompt jumps in the transcript instead, since the pane is shared.
-- Answers are saved in a side file per session (`<sessionId>.answers.json`), up to 20,000 characters each, marked where cut, newest first within 800,000 characters; prompts queued into one turn share one stored copy.
+- In Claude Desktop, pressing a prompt (or `/conClaude <n>`, or Enter in find) opens it in the pane: the full prompt and Claude's full answer as Markdown, with Back, Copy answer, and Previous/Next. Back returns focus to the prompt you came from. The app doesn't let plugins scroll its transcript. With a terminal attached to the same session, pressing a prompt of the current session jumps in the transcript instead, since the pane is shared; a saved session's prompts still open in the pane.
+- Answers are saved in a side file per session (`<sessionId>.answers.json`), up to 20,000 characters each, marked where cut, keeping the newest answers that fit 800,000 characters; prompts queued into one turn share one stored copy.
 - An answer's own `TL;DR:` line is used as its TL;DR word for word, with no Haiku call. Haiku's summaries state the point directly instead of "The reply says...".
 - A minimized Claude Desktop pane (widget) shows the prompt count and the newest TL;DR.
 - The whole TL;DR shows on the list (up to 300 characters), as plain text: in Claude Desktop as each card's headline, in the terminal wrapping under its row. A done row's ↳ is now a green ✓.

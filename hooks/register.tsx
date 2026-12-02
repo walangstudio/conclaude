@@ -286,7 +286,9 @@ async function dropAnswers($: EngineInterface, dir: string, sessionId: string) {
   // Copies moved aside as `.bad` hold answers too, so they go with the session.
   const prefix = `${path.slice(dir.length + 1)}.`
   for (const entry of (await $.fs.exists(dir)) ? await $.fs.list(dir) : []) {
-    if (entry.kind === 'file' && entry.name.startsWith(prefix) && entry.name.endsWith('.bad')) await $.fs.write(`${dir}/${entry.name}`, DELETED)
+    if (entry.kind === 'file' && entry.name.startsWith(prefix) && entry.name.endsWith('.bad') && (await $.fs.read(`${dir}/${entry.name}`).catch(() => '')) !== DELETED) {
+      await $.fs.write(`${dir}/${entry.name}`, DELETED)
+    }
   }
   if (!(await $.fs.exists(path)) || (await $.fs.read(path).then(text => text === DELETED, () => false))) return
   await $.fs.write(path, DELETED)
@@ -392,7 +394,8 @@ async function isPaneShown($: EngineInterface) {
 // An opened prompt that has left the list no longer holds the pane.
 async function followEnd($: EngineInterface) {
   const v = await read($, view)
-  const isShown = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id)
+  // A saved session's opened prompt numbers its own list, not this one.
+  const isShown = v.mode === 'current' && v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id)
   const isReading = isShown && (await canOpenInPane($))
   // An `open` left from before a terminal attached would hold the terminal pane still, and scrolling past it would
   // throw the desktop reader to the end of the answer: it closes, so both panes show the list that follows.

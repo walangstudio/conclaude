@@ -838,6 +838,9 @@ test('with a terminal attached too, a saved session\'s card still opens in the d
   await ui.press({ key: 'open-s0' })
   await ui.press({ key: 'open-1' })
   expect(await ui.find({ type: 'Markdown', text: /The old full answer\./ })).toBeDefined()
+  // A new prompt 1 in this session must not close the saved session's prompt 1.
+  await $.prompt.submit({ text: 'new question', wait: false, origin: COMPOSER })
+  expect(await ui.find({ type: 'Markdown', text: /The old full answer\./ })).toBeDefined()
 })
 
 test('glob stars at a TL;DR\'s edges stay; leftover emphasis markers go', () => {
