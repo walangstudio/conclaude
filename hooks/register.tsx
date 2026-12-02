@@ -767,8 +767,10 @@ export const register: Register = on => {
             <Box flexDirection="row">
               <Text color="suggestion">{`${String(one.id).padStart(numW)} `}</Text>
               {isButton
-                ? <Button key={`jump-${one.id}`} plain label={label} hover={{ underline: true }} autoFocus={focusLast && at === shown.length - 1 ? true : undefined} onPress={() => jump(one)} />
-                : <Text>{label}</Text>}
+                ? <Button key={`jump-${one.id}`} plain label={label} hover={{ underline: true }} autoFocus={focusLast && at === shown.length - 1 ? true : undefined} onPress={() => jump(one)}>
+                  <Text color="planMode">{label}</Text>
+                </Button>
+                : <Text color="planMode">{label}</Text>}
             </Box>
             {/* The whole TL;DR shows; its wrapped lines hang under the glyph, clear of the number column. */}
             <Box flexDirection="row">
