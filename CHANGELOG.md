@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] - 2026-12-01
+## [0.2.0] - 2026-12-02
 
 ### Added
 - Claude Desktop gets its own pane layout: cards that lead with the TL;DR under a small prompt label, an always-visible search field, native buttons, bordered confirm dialogs naming what they remove. Color only means something: a blue number, a green ✓ when done, a colored word for any other state.

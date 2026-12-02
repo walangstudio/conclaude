@@ -26,6 +26,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
   const toasts: string[] = []
   const closed: string[] = []
   const registered: string[] = []
+  const summarized: string[] = []
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('command.register', (_$, e) => {
@@ -59,11 +60,14 @@ const engine = (on: On, world: Partial<World> = {}) => {
   on('prompt.submit', (_$, e) => (e.text === 'blocked' ? { drop: 'policy' } : { text: e.text }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
-  on('model.complete', (_$, e) => ({
+  on('model.complete', (_$, e) => {
+    summarized.push(String(e.prompt))
+    return {
     value: world.isHaikuUp === false
       ? { isAnswered: false, reason: 'empty-reply', usage: USAGE }
       : { isAnswered: true, text: `Haiku: ${String(e.prompt).replace(/^<reply>\n/, '').slice(0, 5)}`, usage: USAGE },
-  }))
+    }
+  })
   on('ui.scroll', (_$, e) => {
     scrolled.push(JSON.stringify(e))
     return {}
@@ -72,7 +76,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
     toasts.push(e.text)
     return { value: undefined }
   })
-  return { clock, files, id, scrolled, toasts, closed, registered }
+  return { clock, files, id, scrolled, toasts, closed, registered, summarized }
 }
 
 const answer = (turnId: string, text: string) =>
@@ -589,7 +593,7 @@ test('a cut fence is closed with its own marker, tildes and indented fences incl
   const tilde = previewOf(`${'a'.repeat(3500)}\n~~~~\n${'b'.repeat(6000)}\n~~~~`)
   expect(tilde.endsWith('\n~~~~')).toBe(true)
   const indented = previewOf(`${'a'.repeat(3500)}\n1. step\n   \`\`\`ts\n${'b'.repeat(6000)}\n   \`\`\``)
-  expect(indented.endsWith('\n```')).toBe(true)
+  expect(indented.endsWith('\n   ```')).toBe(true)
   const closed = previewOf(`\`\`\`\nx\n\`\`\`\n${'a'.repeat(4000)}\n\n${'y'.repeat(5000)}`)
   expect(closed.endsWith('```')).toBe(false)
 })
@@ -1017,4 +1021,20 @@ test('globs next to slashes keep their stars wherever they sit; code ending in a
   expect(ownTldr('Body.\nTL;DR: Copy `C:\\tmp\\` to `D:\\out\\` now')).toBe('Copy C:\\tmp\\ to D:\\out\\ now')
   expect(ownTldr('## Example\n    TL;DR: sample')).toBeUndefined()
   expect(ownTldr('```\ncode\n```\n    TL;DR: example in code')).toBeUndefined()
+})
+
+test('a cut inside a code block in a list item closes at the block\'s indent; Copy drops that fence', () => {
+  const fence = '`'.repeat(3)
+  const clipped = clipAnswer(`1. Install:\n\n   ${fence}bash\n${'   echo line\n'.repeat(2000)}`)
+  expect(clipped).toContain(`\n   ${fence}\n\n*(Cut here, inside a code block`)
+  expect(withoutCutNote(clipped).trimEnd().endsWith(fence)).toBe(false)
+})
+
+test('a turn no prompt in the pane started gets no Haiku call', async ($, on) => {
+  const { clock, summarized } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'task notification', turnId: 't9' })
+  await $.turn.complete(answer('t9', 'x'.repeat(3000)))
+  await clock.advance(1000)
+  expect(summarized).toEqual([])
 })

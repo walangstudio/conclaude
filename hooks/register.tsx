@@ -106,8 +106,8 @@ export const ownTldr = (answer: string) => {
 }
 
 // CommonMark's emphasis pairing within one line: a run of stars or underscores opens when text follows it and closes
-// when text precedes it; underscores never pair inside a word; the rule of 3 keeps x**2 or x*y from pairing. Runs that
-// find no partner stay as written. Two rules CommonMark lacks, for stars only: glob runs next to a slash (below), and a
+// when text precedes it; underscores never pair inside a word; the rule of 3 governs runs like *foo**bar*. As in
+// CommonMark, two intraword runs on one line still pair (x**2 + y**2). Runs that find no partner stay as written. Two rules CommonMark lacks, for stars only: glob runs next to a slash (below), and a
 // run between digits, as in 2*3, never pair.
 // shortcut: emphasis only, no link or HTML precedence; a real CommonMark inline parser if TL;DRs ever need more.
 const unwrapEmphasis = (text: string) => {
@@ -190,13 +190,14 @@ export const plainInline = (text: string) => {
 // shortcut: fences indented 4+ spaces (under nested list items) are not seen; track list-item indentation if those answers mis-cut.
 function fencedLines(text: string) {
   let fence: string | undefined
+  let indent = ''
   return text.split(/\r?\n/).map(line => {
-    const found = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
-    const mark = found && !(found[1]![0] === '`' && found[2]!.includes('`')) ? found : null
+    const found = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
+    const mark = found && !(found[2]![0] === '`' && found[3]!.includes('`')) ? found : null
     const isCode = fence !== undefined || mark !== null
-    if (mark && !fence) fence = mark[1]
-    else if (mark && fence && mark[1]![0] === fence[0] && mark[1]!.length >= fence.length && !mark[2]!.trim()) fence = undefined
-    return { line, isCode, fence }
+    if (mark && !fence) [, indent, fence] = mark as unknown as [string, string, string]
+    else if (mark && fence && mark[2]![0] === fence[0] && mark[2]!.length >= fence.length && !mark[3]!.trim()) fence = undefined
+    return { line, isCode, fence, indent }
   })
 }
 
@@ -532,8 +533,9 @@ async function jumpTo($: EngineInterface, one: Asked) {
 
 // A cut inside a code fence closes it, or the rest renders as code.
 const closeFence = (text: string) => {
-  const fence = fencedLines(text).at(-1)?.fence
-  return fence ? `${text}\n${fence}` : text
+  // At the opener's indent, so a fence inside a list item closes there instead of ending the item.
+  const last = fencedLines(text).at(-1)
+  return last?.fence ? `${text}\n${last.indent}${last.fence}` : text
 }
 
 // Pane text takes no control characters but tab and newline; a pasted terminal escape would get the tree refused.
@@ -546,7 +548,7 @@ export const noControls = (text: string) => text
 const CUT_NOTE = `\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
 const CUT_IN_CODE_NOTE = `\n\n*(Cut here, inside a code block: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
 export const withoutCutNote = (answer: string) =>
-  answer.endsWith(CUT_IN_CODE_NOTE) ? answer.slice(0, -CUT_IN_CODE_NOTE.length).replace(/\n(`{3,}|~{3,})$/, '')
+  answer.endsWith(CUT_IN_CODE_NOTE) ? answer.slice(0, -CUT_IN_CODE_NOTE.length).replace(/\n {0,3}(`{3,}|~{3,})$/, '')
   : answer.endsWith(CUT_NOTE) ? answer.slice(0, -CUT_NOTE.length)
   : answer
 
@@ -733,8 +735,11 @@ export const register: Register = on => {
     const note = endNote(e.reason, e.answer)
     const endedAt = await $.clock.now()
     // The job is queued before the rows are written, so a session switch in between still sees the turn as pending.
-    if (note === undefined) {
-      const owner = sessionId ?? (await read($, session))
+    // A turn no prompt in the pane started (a task notification, a hook's prompt) has no row for a summary to fill.
+    const current = await read($, session)
+    const isRowless = (sessionId ?? current) === current && !(await read($, asked)).some(one => one.turnId === e.turnId)
+    if (note === undefined && !isRowless) {
+      const owner = sessionId ?? current
       // A job holds only what the summary needs: the reply's own TL;DR line, else the part Haiku reads.
       const own = ownTldr(e.answer)
       if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, sessionId: owner, ...(own ? { answer: '', tldr: own } : { answer: cutAt(e.answer, MAX_ANSWER) }) }])
