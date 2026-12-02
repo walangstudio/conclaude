@@ -106,7 +106,7 @@ export const plainInline = (text: string) => {
 
 // Each line, whether it is part of a code block, and the fence still open after it. A closer is a bare marker of the
 // opener's kind, at least as long; a backtick opener's info string holds no backtick, so "```x``` y" is prose.
-// Fences indented 4+ spaces (under nested list items) are not seen: a known limit.
+// shortcut: fences indented 4+ spaces (under nested list items) are not seen; track list-item indentation if those answers mis-cut.
 function fencedLines(text: string) {
   let fence: string | undefined
   return text.split(/\r?\n/).map(line => {
@@ -122,6 +122,9 @@ function fencedLines(text: string) {
 export const fillTldr = (list: Asked[], turnId: string, tldr: string) =>
   list.map(one => (one.turnId === turnId && PENDING.has(one.tldr) ? { ...one, tldr } : one))
 
+// A turn's end reason is error, refusal or a snake_case stop like max_tokens; a reply that just read "(none)",
+// saved unquoted before 0.2.0, is not one.
+const isEndNote = (tldr: string) => /^\((?:error|refusal|[a-z]+_[a-z_]+)\)$/.test(tldr)
 export const endNote = (reason: string, answer: string) =>
   reason === 'aborted' ? '(interrupted)'
   : reason !== 'answer' ? `(${reason})`
@@ -229,7 +232,9 @@ export const parseAnswers = (text: string): Answers => {
   if (text === DELETED) return []
   const raw = JSON.parse(text) as unknown
   if (!Array.isArray(raw)) throw new Error('not an answers file')
-  return raw.filter((pair): pair is Answers[number] => Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
+  return raw
+    .filter((pair): pair is Answers[number] => Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
+    .map(([turnId, answer]): Answers[number] => [turnId, noControls(answer)])
 }
 
 export const addAnswer = (answers: Answers, turnId: string, answer: string) => {
@@ -387,8 +392,11 @@ async function isPaneShown($: EngineInterface) {
 // An opened prompt that has left the list no longer holds the pane.
 async function followEnd($: EngineInterface) {
   const v = await read($, view)
-  // An `open` left from before a terminal attached must not hold the terminal pane still.
-  const isReading = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id) && (await canOpenInPane($))
+  const isShown = v.open !== undefined && (await read($, asked)).some(one => one.id === v.open!.id)
+  const isReading = isShown && (await canOpenInPane($))
+  // An `open` left from before a terminal attached would hold the terminal pane still, and scrolling past it would
+  // throw the desktop reader to the end of the answer: it closes, so both panes show the list that follows.
+  if (isShown && !isReading) await update($, view, (now): PaneView => ({ ...now, open: undefined }))
   // Desktop search holds the view only when no other surface shares it and would stop following for a filter it doesn't show.
   const isSearching = v.query !== undefined || (v.search !== undefined && (await canOpenInPane($)))
   if (v.mode !== 'current' || isSearching || v.confirm || isReading || !(await isPaneShown($))) return
@@ -483,14 +491,14 @@ export const stateOf = (one: Asked) =>
   : one.tldr === '(interrupted)' ? { word: 'Interrupted', note: 'Stopped before it finished' }
   : one.tldr === '(no text reply)' ? { word: 'No reply', note: 'Claude answered without text' }
   : one.tldr === '(no summary saved)' ? { word: 'Restored', note: 'No summary was saved' }
-  : /^\(\w+\)$/.test(one.tldr) ? { word: 'Error', note: `Ended: ${one.tldr.slice(1, -1)}` }
+  : isEndNote(one.tldr) ? { word: 'Error', note: `Ended: ${one.tldr.slice(1, -1)}` }
   : { word: 'Done', note: one.tldr }
 
 // The ↳ glyph carries the state's color; the words still say it, so color is never the only cue.
 export const tldrColor = (tldr: string | undefined) =>
   tldr === undefined || tldr === SUMMARIZING || tldr === '(no text reply)' || tldr === '(no summary saved)' ? { glyph: 'inactive', text: { color: 'inactive', italic: true } }
   : tldr === '(interrupted)' ? { glyph: 'warning', text: { color: 'warning' } }
-  : /^\(\w+\)$/.test(tldr) ? { glyph: 'error', text: { color: 'error' } }
+  : isEndNote(tldr) ? { glyph: 'error', text: { color: 'error' } }
   : { glyph: 'success', text: {} }
 
 async function runCommand($: EngineInterface, e: CommandRunInput) {

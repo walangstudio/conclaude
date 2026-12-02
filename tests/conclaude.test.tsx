@@ -865,3 +865,13 @@ test('a copied cut answer drops only the fence conClaude added, never one Claude
   const closedByClaude = clipAnswer(`${'a'.repeat(19_990)}\n\`\`\`\nx\n\`\`\`${'\nmore'.repeat(5)}`)
   expect(withoutCutNote(closedByClaude)).toBe(`${'a'.repeat(19_990)}\n\`\`\`\nx\n\`\`\``)
 })
+
+test('a pre-0.2.0 "(none)" TL;DR reads as done; real end reasons still read as errors', () => {
+  expect(tldrColor('(none)').glyph).toBe('success')
+  expect(tldrColor('(max_tokens)').glyph).toBe('error')
+  expect(tldrColor('(refusal)').glyph).toBe('error')
+})
+
+test('control characters in a hand-edited answers file never reach the pane', () => {
+  expect(parseAnswers(JSON.stringify([['t1', 'a\u001b[31mb\u0000c']]))).toEqual([['t1', 'abc']])
+})
