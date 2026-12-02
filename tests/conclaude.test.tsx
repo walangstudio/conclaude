@@ -899,3 +899,10 @@ test('a saved session reopened after another process saved to it shows the new a
   await ui.press({ key: 'open-2' })
   expect(await ui.find({ type: 'Markdown', text: /Second answer\./ })).toBeDefined()
 })
+
+test('TL;DR edge cases: parens in link URLs, a glob star at the end, bidi controls, escape-only replies', () => {
+  expect(plainInline('see [docs](http://x.com/a_(b)) now')).toBe('see docs now')
+  expect(plainInline('Use the glob foo*')).toBe('Use the glob foo*')
+  expect(noControls('a\u202Eb\u2028c')).toBe('abc')
+  expect(endNote('answer', '\x1b[0m\x07')).toBe('(no text reply)')
+})

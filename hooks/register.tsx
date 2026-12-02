@@ -96,11 +96,11 @@ export const plainInline = (text: string) => {
   const spans: string[] = []
   return text
     .replace(/`([^`]+)`/g, (_, code: string) => `\u0000${spans.push(code) - 1}\u0000`)
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
     .replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1$2')
     .replace(/^\*{1,2}\s+/, '')
-    .replace(/(?<![/*\s])\*{1,2}$/, '')
+    .replace(/(?<![/*\s])\*\*$|(?<![/*\s\p{L}\p{N}_])\*$/u, '')
     .replace(/\u0000(\d+)\u0000/g, (_, at: string) => spans[Number(at)]!)
 }
 
@@ -128,7 +128,7 @@ const isEndNote = (tldr: string) => /^\((?:error|refusal|[a-z]+_[a-z_]+)\)$/.tes
 export const endNote = (reason: string, answer: string) =>
   reason === 'aborted' ? '(interrupted)'
   : reason !== 'answer' ? `(${reason})`
-  : !answer.trim() ? '(no text reply)'
+  : !noControls(answer).trim() ? '(no text reply)'
   : undefined
 
 // "#12" is a number only; bare "12" is row 12 first, then rows whose text or TL;DR holds it.
@@ -459,7 +459,7 @@ const closeFence = (text: string) => {
 export const noControls = (text: string) => text
   .replace(/\x1B\[[0-?]*[ -\/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
   .replace(/\r\n?/g, '\n')
-  .replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F]/g, '')
+  .replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F\u2028\u2029\u202A-\u202E\u2066-\u2069]/g, '')
 
 // A closing fence Claude wrote at the cut looks like one conClaude adds, so the note itself says which it was.
 const CUT_NOTE = `\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
@@ -570,7 +570,7 @@ export const register: Register = on => {
           }
           // A reply like "(none)" must not read as one of the pane's own states.
           const clean = noControls(summary)
-          const done = /^\(.*\)$/.test(clean) ? `"${clean}"` : clean
+          const done = /^\([^()]*\)$/.test(clean) ? `"${clean}"` : clean
           await write($, list => fillTldr(list, turnId, done), sessionId)
           await update($, jobs, list => list.filter(one => one.turnId !== turnId))
         }
