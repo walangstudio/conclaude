@@ -1006,3 +1006,15 @@ test('bold paths ending a sentence still unwrap; escaped backticks stay literal;
   expect(ownTldr('Summary of changes\n    TL;DR: lazy')).toBe('lazy')
   expect(ownTldr('Example:\n\n    x = 1\n    TL;DR: still code')).toBeUndefined()
 })
+
+test('globs next to slashes keep their stars wherever they sit; code ending in a backslash stays whole', () => {
+  expect(ownTldr('Body.\nTL;DR: Ignore node_modules/**, dist/** and coverage/**.')).toBe('Ignore node_modules/**, dist/** and coverage/**.')
+  expect(ownTldr('Body.\nTL;DR: Removed dist/*, build/*, and out/*.')).toBe('Removed dist/*, build/*, and out/*.')
+  expect(ownTldr('Body.\nTL;DR: Watches (src/*) and (lib/*) now')).toBe('Watches (src/*) and (lib/*) now')
+  expect(ownTldr('Body.\nTL;DR: lint (**/*.ts) and (**/*.md) files')).toBe('lint (**/*.ts) and (**/*.md) files')
+  expect(ownTldr('Body.\nTL;DR: Moved helpers (into **src/utils/**).')).toBe('Moved helpers (into src/utils/).')
+  expect(ownTldr('Body.\nTL;DR: edit **config/**...')).toBe('edit config/...')
+  expect(ownTldr('Body.\nTL;DR: Copy `C:\\tmp\\` to `D:\\out\\` now')).toBe('Copy C:\\tmp\\ to D:\\out\\ now')
+  expect(ownTldr('## Example\n    TL;DR: sample')).toBeUndefined()
+  expect(ownTldr('```\ncode\n```\n    TL;DR: example in code')).toBeUndefined()
+})

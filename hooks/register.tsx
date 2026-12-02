@@ -92,7 +92,8 @@ export const ownTldr = (answer: string) => {
     // Indented code can't interrupt a paragraph, so a deep indent right under text is that paragraph going on.
     const isIndentedCode: boolean = (wasIndentedCode || !previous.trim()) && /^(?: {4}|\t)/.test(line) && !/^\s*(?:[-+*]\s|\d+[.)]\s)/.test(line)
     wasIndentedCode = isIndentedCode || (wasIndentedCode && !line.trim())
-    previous = line
+    // Only paragraph text continues; a heading, fence or rule ends it like a blank line.
+    previous = isCode || /^ {0,3}(?:#{1,6}(?:\s|$)|(?:[-*_]\s*){3,}$|`{3,}|~{3,})/.test(line) ? '' : line
     if (isCode || isIndentedCode || !/^\s*(?:[-+*]\s+|\d+[.)]\s+)?[*_]*TL;?DR/i.test(line)) continue
     // Markers left after the colon are the label's when a space follows or the label opened as many; otherwise they're
     // the text's, like *.ts.
@@ -106,9 +107,8 @@ export const ownTldr = (answer: string) => {
 
 // CommonMark's emphasis pairing within one line: a run of stars or underscores opens when text follows it and closes
 // when text precedes it; underscores never pair inside a word; the rule of 3 keeps x**2 or x*y from pairing. Runs that
-// find no partner stay as written. Two rules CommonMark lacks, for stars only: a run inside a path (a slash before it
-// and punctuation after, or punctuation before and a slash after) never pairs, so globs like src/**/*.ts survive, and
-// neither does one between digits, as in 2*3.
+// find no partner stay as written. Two rules CommonMark lacks, for stars only: glob runs next to a slash (below), and a
+// run between digits, as in 2*3, never pair.
 // shortcut: emphasis only, no link or HTML precedence; a real CommonMark inline parser if TL;DRs ever need more.
 const unwrapEmphasis = (text: string) => {
   const kind = (c: string | undefined) => (c === undefined || /\s/u.test(c) ? 'space' : /[\p{L}\p{N}\p{M}]/u.test(c) ? 'word' : 'punct')
@@ -124,11 +124,15 @@ const unwrapEmphasis = (text: string) => {
     const left = after !== 'space' && (after === 'word' || before !== 'word')
     const right = before !== 'space' && (before === 'word' || after !== 'word')
     const isStar = m[0][0] === '*'
-    // A path goes on past the punctuation after the run (src/*.ts, src/**/x); a sentence's own . or ) ends it.
-    const isPath = prev === '/' && after === 'punct' && kind(charAfter(end + next!.length)) !== 'space'
-    const isPlain = isStar && (isPath || (/\d/.test(prev ?? '') && /\d/.test(next ?? '')))
-    const canOpen = !isPlain && left && (isStar || !right || before === 'punct')
-    const canClose = !isPlain && right && (isStar || !left || after === 'punct')
+    // Globs: right after a slash a run never opens unless a word follows (dist/**, src/*.ts but /**bold**), and never
+    // closes while the path goes on past its punctuation (src/*.ts, but **docs/**. closes). Right before a slash, after
+    // an opening bracket or quote, it never closes ("**/*.ts").
+    const isGlobStart = isStar && prev === '/' && after !== 'word'
+    const goesOn = /^[^\s\p{L}\p{N}]*[\p{L}\p{N}]/u.test(text.slice(end))
+    const isGlobEnd = isStar && ((prev === '/' && after === 'punct' && goesOn) || (next === '/' && /^[([{"'<]$/.test(prev ?? '')))
+    const isProduct = isStar && /\d/.test(prev ?? '') && /\d/.test(next ?? '')
+    const canOpen = !isGlobStart && !isProduct && left && (isStar || !right || before === 'punct')
+    const canClose = !isGlobEnd && !isProduct && right && (isStar || !left || after === 'punct')
     return { at: m.index, size: m[0].length, mark: m[0][0]!, rest: m[0].length, canOpen, canClose }
   })
   // The rule of 3: a run that could both open and close doesn't pair with one whose sizes sum to a multiple of 3,
@@ -165,18 +169,20 @@ const unwrapEmphasis = (text: string) => {
 export const plainInline = (text: string) => {
   const held: string[] = []
   const hold = (kept: string) => `\u0000${held.push(kept) - 1}\u0000`
+  // A backtick after an odd run of backslashes is escaped and opens nothing; inside a span, backslashes are literal.
   const unwrapped = text
-    .replace(/(?<!\\)\\`/g, () => hold('`'))
-    .replace(/`([^`]+)`/g, (_, code: string) => hold(code))
+    .replace(/(?<=(?:^|[^\\])(?:\\\\)*)`([^`]+)`/g, (_, code: string) => hold(code))
     .replace(/\\([*_`\\[\]])/g, (_, kept: string) => hold(kept))
     .replace(/\[([^\]]+)\]\((?:(?:[^()]|\([^()]*\))*|[^\s)]*)\)/g, '$1')
     .split('\n')
     .map(unwrapEmphasis)
     .join('\n')
-  return unwrapped
+  let plain = unwrapped
     .replace(/^\*{1,2}\s+/, '')
     .replace(/(?<![/*\s])\*\*$|(?<![/*\s\p{L}\p{N}_])\*$/u, '')
-    .replace(/\u0000(\d+)\u0000/g, (_, at: string) => held[Number(at)]!)
+  // A held piece can hold another, so restore until none is left.
+  while (/\u0000\d+\u0000/.test(plain)) plain = plain.replace(/\u0000(\d+)\u0000/g, (_, at: string) => held[Number(at)]!)
+  return plain
 }
 
 // Each line, whether it is part of a code block, and the fence still open after it. A closer is a bare marker of the
