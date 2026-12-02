@@ -513,7 +513,7 @@ async function runCommand($: EngineInterface, e: CommandRunInput) {
     await update($, view, () => ({ mode: 'current' }))
     await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true })
     void $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
-    return { text: 'conClaude opened. Press a prompt to go to it.' }
+    return { text: `conClaude opened. ${(await canOpenInPane($)) ? 'Press a prompt to go to it.' : 'Press a prompt, or press f to find one.'}` }
   }
   const n = parseNum(arg)
   if (n === undefined) return { text: 'usage: /conClaude [n]' }
@@ -946,8 +946,9 @@ export const register: Register = on => {
           const isLive = await serial(async () => {
             await syncSession($)
             if (d.sessionId === (await read($, session))) return true
-            await writeSession($, dir!, { ...d, asked: [] })
+            // A parked copy goes first, so a failed delete can't have it written back.
             await update($, unsaved, list => list.filter(one => one.sessionId !== d.sessionId))
+            await writeSession($, dir!, { ...d, asked: [] })
             return false
           })
           if (isLive) {
@@ -1011,6 +1012,8 @@ export const register: Register = on => {
       const open = async (meta: SavedMeta) => {
         const one = parseSaved(await $.fs.read(`${dir}/${meta.sessionId}.json`).catch(err => `${(err as Error).message}`))
         if (!one) return toast("couldn't read that saved session (unreadable or deleted)")
+        // Another process may have saved answers to it since; this process's version count wouldn't know.
+        answersCache = undefined
         await setView({ mode: 'detail', detail: one })
       }
       const toCurrent = () => void setView({ mode: 'current' })
@@ -1109,7 +1112,7 @@ export const register: Register = on => {
           ? (
             <Box flexDirection="column" gap="sm">
               {list.length > 0 && Input && <Input key="find-input" placeholder="Search, or #12" submitLabel="Open" value={v.search ?? ''}
-                onInput={(value: string) => void update($, view, (now): PaneView => ({ ...now, mode: 'current', search: value || undefined }))} onSubmit={submit} />}
+                onInput={(value: string) => void update($, view, (now): PaneView => (now.mode === 'current' ? { ...now, search: value || undefined } : now))} onSubmit={submit} />}
               {actions(
                 action('view', 'v', 'Saved sessions', toSaved),
                 list.length > 0 && <Button key="clear" hotkey="x" plain label="Clear list…" onPress={toClear} />,

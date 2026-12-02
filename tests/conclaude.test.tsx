@@ -878,3 +878,24 @@ test('a pre-0.2.0 "(none)" TL;DR reads as done; real end reasons still read as e
 test('control characters in a hand-edited answers file never reach the pane', () => {
   expect(parseAnswers(JSON.stringify([['t1', 'a\u001b[31mb\u0000c']]))).toEqual([['t1', 'abc']])
 })
+
+test('a saved session reopened after another process saved to it shows the new answer', async ($, on) => {
+  const files = new Map([
+    [`${DIR}/s0.json`, savedFile('s0', [{ ...entry(1, 'old question', true), tldr: 'Old.', answerKey: 'k1' }])],
+    [`${DIR}/s0.answers.json`, JSON.stringify([['k1', 'First answer.']])],
+  ])
+  engine(on, { files, id: { now: 's1' }, surface: 'desktop', surfaces: ['desktop'] })
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'view' })
+  await ui.press({ key: 'open-s0' })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Markdown', text: /First answer\./ })).toBeDefined()
+  files.set(`${DIR}/s0.json`, savedFile('s0', [{ ...entry(1, 'old question', true), tldr: 'Old.', answerKey: 'k1' }, { ...entry(2, 'next question', true), tldr: 'New.', answerKey: 'k2' }]))
+  files.set(`${DIR}/s0.answers.json`, JSON.stringify([['k1', 'First answer.'], ['k2', 'Second answer.']]))
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'open-s0' })
+  await ui.press({ key: 'open-2' })
+  expect(await ui.find({ type: 'Markdown', text: /Second answer\./ })).toBeDefined()
+})
