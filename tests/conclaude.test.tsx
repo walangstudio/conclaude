@@ -1038,3 +1038,22 @@ test('a turn no prompt in the pane started gets no Haiku call', async ($, on) =>
   await clock.advance(1000)
   expect(summarized).toEqual([])
 })
+
+test('the main turn still fills its row when a subagent starts mid-turn', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'main ask', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'main ask', turnId: 't1' })
+  await $.turn.start({ text: 'sub task', turnId: 'sub1', agentId: 'a1' })
+  await $.prompt.submit({ text: 'queued while it ran', wait: false, origin: COMPOSER })
+  await $.turn.complete(answer('t1', 'Done.'))
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  expect(await ui.find({ type: 'Text', text: /Done\./ })).toBeDefined()
+})
+
+test('a fence opened on the line of a list item is seen, and its closer ends it', () => {
+  const fence = '`'.repeat(3)
+  expect(ownTldr(`- ${fence}bash\n  TL;DR: inside\n  ${fence}\nTL;DR: mine`)).toBe('mine')
+  expect(clipAnswer(`- ${fence}bash\n  npm i\n  ${fence}\n${'x'.repeat(30_000)}`).includes('inside a code block')).toBe(false)
+})

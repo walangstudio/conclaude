@@ -192,11 +192,14 @@ function fencedLines(text: string) {
   let fence: string | undefined
   let indent = ''
   return text.split(/\r?\n/).map(line => {
-    const found = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
+    // A fence may open on a list item's own line ("- ```bash"); its content, and its closer, sit at the item's text column.
+    const found = /^( {0,3}(?:[-+*]|\d+[.)]) +| {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
     const mark = found && !(found[2]![0] === '`' && found[3]!.includes('`')) ? found : null
     const isCode = fence !== undefined || mark !== null
-    if (mark && !fence) [, indent, fence] = mark as unknown as [string, string, string]
-    else if (mark && fence && mark[2]![0] === fence[0] && mark[2]!.length >= fence.length && !mark[3]!.trim()) fence = undefined
+    if (mark && !fence) {
+      indent = ' '.repeat(mark[1]!.length)
+      fence = mark[2]
+    } else if (mark && fence && /^ *$/.test(mark[1]!) && mark[2]![0] === fence[0] && mark[2]!.length >= fence.length && !mark[3]!.trim()) fence = undefined
     return { line, isCode, fence, indent }
   })
 }
@@ -347,12 +350,13 @@ async function saveAnswer($: EngineInterface, dir: string, sessionId: string, tu
 }
 
 // A session's rows wherever they live now: the pane, the retry queue, or its file.
-async function rowsOf($: EngineInterface, dir: string, sessionId: string) {
+// A turn still summarizing keeps its id in the file; name it in `pending` to find its row there.
+async function rowsOf($: EngineInterface, dir: string, sessionId: string, pending?: Set<string>) {
   if (sessionId === (await read($, session))) return read($, asked)
   const waiting = (await read($, unsaved)).find(one => one.sessionId === sessionId)
   if (waiting) return waiting.asked
   const path = `${dir}/${sessionId}.json`
-  return (await $.fs.exists(path)) ? parseSaved(await $.fs.read(path))?.asked ?? [] : []
+  return (await $.fs.exists(path)) ? parseSaved(await $.fs.read(path), pending)?.asked ?? [] : []
 }
 
 // The pane's view is shared by every surface. A prompt opens in it only where the jump can't happen and no terminal
@@ -636,8 +640,12 @@ export const register: Register = on => {
           const plain = oneLine(plainInline(noControls(answer)), SHORT_REPLY)
           // Markup alone ("**") would leave a blank TL;DR; the reply as written beats that.
           let summary = own ?? (/[\p{L}\p{N}]/u.test(plain) ? plain : oneLine(noControls(answer), SHORT_REPLY))
+          // A turn no prompt in the pane started (a task notification, a hook's prompt) has no row to fill: no call.
+          // Looked up in the write queue, so a session switch can't hide a row that is there.
+          const dir = await sessionsDir($)
+          const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId])))).some(one => one.turnId === turnId)
           // A reply that already fits one line is its own TL;DR; the model only misreads it.
-          if (!own && !isShortReply(answer)) try {
+          if (!own && !isShortReply(answer) && hasRow) try {
             const reply = await $.model.complete({
               model: 'haiku',
               effort: 'low',
@@ -718,6 +726,8 @@ export const register: Register = on => {
   }
 
   on('turn.start', async ($, e, next) => {
+    // A subagent's turn is not the main loop's: it must not take the running turn's place.
+    if (e.agentId) return next(e)
     // Marked running first, so a queued row that lands meanwhile joins this turn; the write then names its real session.
     const was = await read($, session)
     await update($, turn, () => ({ turnId: e.turnId, sessionId: was }))
@@ -735,11 +745,8 @@ export const register: Register = on => {
     const note = endNote(e.reason, e.answer)
     const endedAt = await $.clock.now()
     // The job is queued before the rows are written, so a session switch in between still sees the turn as pending.
-    // A turn no prompt in the pane started (a task notification, a hook's prompt) has no row for a summary to fill.
-    const current = await read($, session)
-    const isRowless = (sessionId ?? current) === current && !(await read($, asked)).some(one => one.turnId === e.turnId)
-    if (note === undefined && !isRowless) {
-      const owner = sessionId ?? current
+    if (note === undefined) {
+      const owner = sessionId ?? (await read($, session))
       // A job holds only what the summary needs: the reply's own TL;DR line, else the part Haiku reads.
       const own = ownTldr(e.answer)
       if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, sessionId: owner, ...(own ? { answer: '', tldr: own } : { answer: cutAt(e.answer, MAX_ANSWER) }) }])
