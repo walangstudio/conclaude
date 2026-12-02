@@ -84,13 +84,15 @@ const SUMMARY_SYSTEM = "You write the TL;DR of an AI assistant's reply. The repl
 // A reply with its own "TL;DR:" line already says it best. Lines inside code blocks are quotes, not the reply's own.
 export const ownTldr = (answer: string) => {
   let found: string | undefined
-  for (const { line, isCode } of fencedLines(answer)) {
+  for (const { line, isCode } of fencedLines(noControls(answer))) {
     const label = isCode ? null : /^\s*(\**)TL;?DR(\**)\s*:(\**)\s*(\S.*)$/i.exec(line)
-    // "*TL;DR: It works*" opens an emphasis the label didn't close, so its closer ends the line.
-    if (label) found = (label[1]! + label[2]! + label[3]!).length % 2 ? label[4]!.replace(/(?<!\*)\*$/, '') : label[4]
+    if (!label) continue
+    const text = label[4]!.trimEnd()
+    // "*TL;DR: It works*" opens an emphasis the label didn't close: its closer is the last star, before any end punctuation.
+    found = (label[1]! + label[2]! + label[3]!).length % 2 ? text.replace(/\*(?=[.!?]*$)/, '') : text
   }
   // A bare "**TL;DR:**" label over a list leaves only markup; Haiku summarizes that one.
-  const tldr = oneLine(plainInline(noControls(found ?? '')), MAX_OWN_TLDR)
+  const tldr = oneLine(plainInline(found ?? ''), MAX_OWN_TLDR)
   return /[\p{L}\p{N}]/u.test(tldr) ? tldr : undefined
 }
 
@@ -101,7 +103,7 @@ export const plainInline = (text: string) => {
   const spans: string[] = []
   return text
     .replace(/`([^`]+)`/g, (_, code: string) => `\u0000${spans.push(code) - 1}\u0000`)
-    .replace(/\[([^\]]+)\]\((?:(?:[^()]|\([^()]*\))*|[^)]*)\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:(?:[^()]|\([^()]*\))*|[^\s)]*)\)/g, '$1')
     .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
     .replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1$2')
     .replace(/^\*{1,2}\s+/, '')
@@ -463,7 +465,7 @@ const closeFence = (text: string) => {
 // Pane text takes no control characters but tab and newline; a pasted terminal escape would get the tree refused.
 export const noControls = (text: string) => text
   .replace(/\x1B\[[0-?]*[ -\/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
-  .replace(/\r\n?|\u2028|\u2029/g, '\n')
+  .replace(/\r\n?|\x85|\u2028|\u2029/g, '\n')
   .replace(/[\x00-\x08\x0B-\x1F\x7F-\x9F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
 
 // A closing fence Claude wrote at the cut looks like one conClaude adds, so the note itself says which it was.
@@ -904,7 +906,7 @@ export const register: Register = on => {
                     <Text wrap="wrap" {...(isSettled ? {} : tldrColor(one.tldr).text)}>{state.note}</Text>
                     {(state.word === 'Done' || found === UNREADABLE) && (
                       <Text size="caption" color="inactive" wrap="wrap">
-                        {found === UNREADABLE ? "The saved answers couldn't be read; this is its TL;DR." : 'Its full answer wasn\'t saved; this is its TL;DR.'}
+                        {state.word !== 'Done' ? "The saved answers couldn't be read." : found === UNREADABLE ? "The saved answers couldn't be read; this is its TL;DR." : 'Its full answer wasn\'t saved; this is its TL;DR.'}
                       </Text>
                     )}
                   </Box>
@@ -1087,7 +1089,7 @@ export const register: Register = on => {
     const st: PaneStatus | null = (await read($, status)) ?? (waiting ? { text: `${plural(waiting, 'earlier session')} not saved yet; retrying` } : null)
 
     const submit = (query: string) => {
-      if (!query.trim()) return
+      if (isDesktop && !query.trim()) return
       const found = filterAsked(list, query)
       const n = parseNum(query)
       const exact = found.find(one => one.id === n)

@@ -790,7 +790,7 @@ test('a prompt with pasted escapes still finds its turn; italic, markup-only and
 })
 
 test('C1 controls are dropped too, and a copied cut answer leaves out conClaude\'s note', () => {
-  expect(noControls('a\u009Bb\u0085c')).toBe('abc')
+  expect(noControls('a\u009Bb\u0085c')).toBe('ab\nc')
   const cut = clipAnswer('x'.repeat(30_000))
   expect(cut).toMatch(/Cut here/)
   expect(withoutCutNote(cut)).toBe('x'.repeat(20_000))
@@ -912,4 +912,12 @@ test('an italic TL;DR line loses its closing star; unbalanced link parens and es
   expect(ownTldr('Body.\n*TL;DR:* match foo*')).toBe('match foo*')
   expect(plainInline('see [a](http://x/(b) now')).toBe('see a now')
   expect(isShortReply('\x1b[0m\x07')).toBe(true)
+})
+
+test('italic TL;DR closers go wherever the line ends; a stray link opener never swallows prose', () => {
+  expect(ownTldr('Body.\n*TL;DR: It works*  ')).toBe('It works')
+  expect(ownTldr('Body.\n*TL;DR: It works*.')).toBe('It works.')
+  expect(ownTldr('Body.\n*TL;DR: It **works***')).toBe('It works')
+  expect(ownTldr('Body.\x85TL;DR: Fixed it')).toBe('Fixed it')
+  expect(plainInline('see [a](http://x/(b now, then (c) later')).toBe('see [a](http://x/(b now, then (c) later')
 })
