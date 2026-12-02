@@ -921,3 +921,43 @@ test('italic TL;DR closers go wherever the line ends; a stray link opener never 
   expect(ownTldr('Body.\x85TL;DR: Fixed it')).toBe('Fixed it')
   expect(plainInline('see [a](http://x/(b now, then (c) later')).toBe('see [a](http://x/(b now, then (c) later')
 })
+
+test('TL;DR labels: the italic closer pairs with its opener, list and quote markers count, colon stars need a space', () => {
+  expect(ownTldr('Body.\n*TL;DR: It works* and *fast*')).toBe('It works and fast')
+  expect(ownTldr('Body.\n*TL;DR: It works*, mostly')).toBe('It works, mostly')
+  expect(ownTldr('Body.\n*TL;DR: **Done** now*')).toBe('Done now')
+  expect(ownTldr('Body.\n> **TL;DR:** Fixed the login bug')).toBe('Fixed the login bug')
+  expect(ownTldr('Body.\n- **TL;DR:** Fixed it')).toBe('Fixed it')
+  expect(ownTldr('Body.\n_TL;DR:_ Fixed it')).toBe('Fixed it')
+  expect(ownTldr('Body.\nTL;DR:**Fixed** it')).toBe('Fixed it')
+  expect(ownTldr('Body.\nTL;DR:* match foo*')).toBe('match foo*')
+})
+
+test('empty Enter: terminal Find still answers, desktop search stays quiet', async ($, on) => {
+  const { toasts } = engine(on)
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  for (const text of ['one', 'two']) await $.prompt.submit({ text, wait: false, origin: COMPOSER })
+  const term = await $.ui.mount({ plugin: 'conclaude', surface: 'terminal', ...PANE })
+  await term.press({ key: 'find' })
+  await term.input({ key: 'find-input', text: '', kind: 'submit' })
+  expect(toasts).toContain('2 matches - Tab to pick one')
+  const desk = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  const before = toasts.length
+  await desk.input({ key: 'find-input', text: '', kind: 'submit' })
+  expect(toasts.length).toBe(before)
+})
+
+test('a restored prompt whose answers file is damaged says so, without calling its note a TL;DR', async ($, on) => {
+  const files = new Map([
+    [`${DIR}/s0.json`, savedFile('s0', [{ ...entry(1, 'old question', true), tldr: '(no summary saved)', answerKey: 'k1' }])],
+    [`${DIR}/s0.answers.json`, '{not json'],
+  ])
+  engine(on, { files, id: { now: 's1' }, surface: 'desktop', surfaces: ['desktop'] })
+  await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'conclaude', surface: 'desktop', ...PANE })
+  await ui.press({ key: 'view' })
+  await ui.press({ key: 'open-s0' })
+  await ui.press({ key: 'open-1' })
+  expect(await ui.find({ type: 'Text', text: /^The saved answers couldn't be read\.$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /this is its TL;DR/ })).toBeUndefined()
+})
