@@ -922,11 +922,10 @@ test('italic TL;DR closers go wherever the line ends; a stray link opener never 
   expect(plainInline('see [a](http://x/(b now, then (c) later')).toBe('see [a](http://x/(b now, then (c) later')
 })
 
-test('TL;DR labels: the italic closer pairs with its opener, list and quote markers count, colon stars need a space', () => {
+test('TL;DR labels: the italic closer pairs with its opener, list markers count, colon stars stay out of the text', () => {
   expect(ownTldr('Body.\n*TL;DR: It works* and *fast*')).toBe('It works and fast')
   expect(ownTldr('Body.\n*TL;DR: It works*, mostly')).toBe('It works, mostly')
   expect(ownTldr('Body.\n*TL;DR: **Done** now*')).toBe('Done now')
-  expect(ownTldr('Body.\n> **TL;DR:** Fixed the login bug')).toBe('Fixed the login bug')
   expect(ownTldr('Body.\n- **TL;DR:** Fixed it')).toBe('Fixed it')
   expect(ownTldr('Body.\n_TL;DR:_ Fixed it')).toBe('Fixed it')
   expect(ownTldr('Body.\nTL;DR:**Fixed** it')).toBe('Fixed it')
@@ -960,4 +959,16 @@ test('a restored prompt whose answers file is damaged says so, without calling i
   await ui.press({ key: 'open-1' })
   expect(await ui.find({ type: 'Text', text: /^The saved answers couldn't be read\.$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /this is its TL;DR/ })).toBeUndefined()
+})
+
+test('TL;DR labels keep globs, code and bold-italic; quoted or indented lines are not the reply\'s own', () => {
+  expect(ownTldr('Body.\n*TL;DR: edit src/*.ts files*')).toBe('edit src/*.ts files')
+  expect(ownTldr('Body.\n*TL;DR: use `a*` now*')).toBe('use a* now')
+  expect(ownTldr('Body.\n**TL;DR:**Fixed it')).toBe('Fixed it')
+  expect(ownTldr('Body.\n***TL;DR:*** Fixed it')).toBe('Fixed it')
+  expect(ownTldr('Body.\n_TL;DR: Fixed it_')).toBe('Fixed it')
+  expect(ownTldr('Body.\n__TL;DR: Fixed it__')).toBe('Fixed it')
+  expect(ownTldr('Body.\n**TL;DR: update src/**/*.ts now**')).toBe('update src/**/*.ts now')
+  expect(ownTldr('Body.\n> Doc says\n> TL;DR: quoted thing\nMy reply.')).toBeUndefined()
+  expect(ownTldr('Example:\n\n    TL;DR: example text')).toBeUndefined()
 })

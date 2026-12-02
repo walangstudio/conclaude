@@ -1,6 +1,6 @@
 # conClaude
 
-![tests](https://img.shields.io/badge/tests-69%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
+![tests](https://img.shields.io/badge/tests-70%20passing-brightgreen) ![version](https://img.shields.io/badge/version-0.2.0-blue)
 
 conClaude is a list of every prompt you sent Claude, with the TL;DR of each answer.
 
@@ -106,7 +106,7 @@ Slash commands aren't listed, and neither are prompts sent through `claude -p`.
 
 ## Cost
 
-When an answer has its own `TL;DR:` line (the last one outside code blocks), that line is the TL;DR, with no call. Otherwise it comes from Claude Haiku at low effort, through your normal Claude Code login: one short call per answer. A one-line answer up to 120 characters is its own TL;DR, with no call. When a call fails, the TL;DR is the start of the answer instead.
+When an answer has its own `TL;DR:` line (the last one outside code blocks and quotes; in a list item counts), that line is the TL;DR, with no call. Otherwise it comes from Claude Haiku at low effort, through your normal Claude Code login: one short call per answer. A one-line answer up to 120 characters is its own TL;DR, with no call. When a call fails, the TL;DR is the start of the answer instead.
 
 conClaude writes its own TL;DRs. It doesn't need anything in your CLAUDE.md.
 
