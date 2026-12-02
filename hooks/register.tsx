@@ -561,7 +561,7 @@ export const register: Register = on => {
               maxTokens: 120,
               timeoutMs: 20_000,
               system: SUMMARY_SYSTEM,
-              prompt: `<reply>\n${cutAt(answer, MAX_ANSWER).replace(/<\/reply>/gi, '</ reply>')}\n</reply>`,
+              prompt: `<reply>\n${cutAt(answer, MAX_ANSWER).replace(/<\s*\/\s*reply\s*>/gi, '</ reply>')}\n</reply>`,
             })
             const said = oneLine(plainInline(noControls(reply.isAnswered ? reply.text : '')), MAX_OWN_TLDR)
             if (/[\p{L}\p{N}]/u.test(said)) summary = said
@@ -897,7 +897,7 @@ export const register: Register = on => {
                 : (
                   <Box flexDirection="column" gap="xs">
                     <Text wrap="wrap" {...(isSettled ? {} : tldrColor(one.tldr).text)}>{state.note}</Text>
-                    {isSettled && (
+                    {state.word === 'Done' && (
                       <Text size="caption" color="inactive" wrap="wrap">
                         {found === UNREADABLE ? "The saved answers couldn't be read; this is its TL;DR." : 'Its full answer wasn\'t saved; this is its TL;DR.'}
                       </Text>
@@ -1082,6 +1082,7 @@ export const register: Register = on => {
     const st: PaneStatus | null = (await read($, status)) ?? (waiting ? { text: `${plural(waiting, 'earlier session')} not saved yet; retrying` } : null)
 
     const submit = (query: string) => {
+      if (!query.trim()) return
       const found = filterAsked(list, query)
       const n = parseNum(query)
       const exact = found.find(one => one.id === n)
