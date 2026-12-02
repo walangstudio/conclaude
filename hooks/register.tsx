@@ -561,7 +561,7 @@ export const register: Register = on => {
               maxTokens: 120,
               timeoutMs: 20_000,
               system: SUMMARY_SYSTEM,
-              prompt: `<reply>\n${answer.slice(0, MAX_ANSWER).replace(/<\/reply>/gi, '</ reply>')}\n</reply>`,
+              prompt: `<reply>\n${cutAt(answer, MAX_ANSWER).replace(/<\/reply>/gi, '</ reply>')}\n</reply>`,
             })
             const said = oneLine(plainInline(noControls(reply.isAnswered ? reply.text : '')), MAX_OWN_TLDR)
             if (/[\p{L}\p{N}]/u.test(said)) summary = said
@@ -656,7 +656,7 @@ export const register: Register = on => {
       const owner = sessionId ?? (await read($, session))
       // A job holds only what the summary needs: the reply's own TL;DR line, else the part Haiku reads.
       const own = ownTldr(e.answer)
-      if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, sessionId: owner, ...(own ? { answer: '', tldr: own } : { answer: e.answer.slice(0, MAX_ANSWER) }) }])
+      if (owner) await update($, jobs, list => [...list, { turnId: e.turnId, sessionId: owner, ...(own ? { answer: '', tldr: own } : { answer: cutAt(e.answer, MAX_ANSWER) }) }])
     }
     // A restored row's turnId is rewritten, so the row keeps the key to its answer apart.
     const hasAnswer = e.answer.trim() !== ''
@@ -673,7 +673,8 @@ export const register: Register = on => {
     if (target && isOurs && hasAnswer) {
       void serial(async () => {
         const dir = await sessionsDir($)
-        if (dir && (await rowsOf($, dir, target)).some(one => one.answerKey === e.turnId)) await saveAnswer($, dir, target, e.turnId, clipAnswer(e.answer))
+        // A session whose file couldn't be read isn't saved, answers included.
+        if (dir && (await read($, locked)) !== target && (await rowsOf($, dir, target)).some(one => one.answerKey === e.turnId)) await saveAnswer($, dir, target, e.turnId, clipAnswer(e.answer))
       }).catch(err => void $.ui.toast(`couldn't save Claude's answer: ${(err as Error).message}`))
     }
     await update($, turn, now => (now?.turnId === e.turnId ? null : now))
@@ -798,7 +799,7 @@ export const register: Register = on => {
     }
 
     const openPrompt = async (one: Asked) => {
-      await setView({ ...v, open: { id: one.id } })
+      await update($, view, (now): PaneView => ({ ...now, open: { id: one.id } }))
       void $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
     }
 
@@ -881,7 +882,7 @@ export const register: Register = on => {
               </Box>
               {answer && <Button key="copy-answer" hotkey="c" variant="secondary" label="Copy answer" onPress={async press => {
                 const copied = await $.ui.copy({ text: withoutCutNote(answer), surface: press.surface })
-                toast(copied.isCopied ? 'copied the answer' : "couldn't copy the answer")
+                toast(!copied.isCopied ? "couldn't copy the answer" : answer === withoutCutNote(answer) ? 'copied the answer' : `copied the first ${MAX_ANSWER / 1000}k characters of the answer`)
               }} />}
             </Box>
             {stateLine(one)}

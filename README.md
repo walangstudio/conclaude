@@ -106,7 +106,7 @@ Slash commands aren't listed, and neither are prompts sent through `claude -p`.
 
 ## Cost
 
-When an answer has its own `TL;DR:` line (the last one outside code blocks), that line is the TL;DR, with no call. Otherwise it comes from Claude Haiku at low effort, through your normal Claude Code login: one short call per answer. A one-line answer is its own TL;DR, with no call. When a call fails, the TL;DR is the start of the answer instead.
+When an answer has its own `TL;DR:` line (the last one outside code blocks), that line is the TL;DR, with no call. Otherwise it comes from Claude Haiku at low effort, through your normal Claude Code login: one short call per answer. A one-line answer up to 120 characters is its own TL;DR, with no call. When a call fails, the TL;DR is the start of the answer instead.
 
 conClaude writes its own TL;DRs. It doesn't need anything in your CLAUDE.md.
 

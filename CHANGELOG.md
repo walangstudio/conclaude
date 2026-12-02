@@ -6,12 +6,12 @@
 - Claude Desktop gets its own pane layout: cards that lead with the TL;DR under a small prompt label, an always-visible search field, native buttons, bordered confirm dialogs naming what they remove. Color only means something: a blue number, a green ✓ when done, a colored word for any other state.
 - In Claude Desktop, pressing a prompt (or `/conClaude <n>`, or Enter in find) opens it in the pane: the full prompt and Claude's full answer as Markdown, with Back, Copy answer, and Previous/Next. Back returns focus to the prompt you were reading. The app doesn't let plugins scroll its transcript. With a terminal attached to the same session, pressing a prompt of the current session jumps in the transcript instead, since the pane is shared; a saved session's prompts still open in the pane.
 - Answers are saved in a side file per session (`<sessionId>.answers.json`), up to 20,000 characters each, marked where cut, keeping the newest answers that fit 800,000 characters; prompts queued into one turn share one stored copy.
-- An answer's own `TL;DR:` line is used as its TL;DR word for word, with no Haiku call. Haiku's summaries state the point directly instead of "The reply says...".
+- An answer's own `TL;DR:` line is used as its TL;DR, as plain text up to 300 characters, with no Haiku call. Haiku's summaries state the point directly instead of "The reply says...".
 - A minimized Claude Desktop pane (widget) shows the prompt count and the newest TL;DR.
 - The whole TL;DR shows on the list (up to 300 characters), as plain text: in Claude Desktop as each card's headline, in the terminal wrapping under its row. A done row's ↳ is now a green ✓.
 
 ### Fixed
-- Short answers got wrong TL;DRs: Haiku read a one-word reply as a message to itself. A one-line answer is now its own TL;DR, and longer ones go to Haiku marked as a reply to summarize.
+- Short answers got wrong TL;DRs: Haiku read a one-word reply as a message to itself. A one-line answer up to 120 characters is now its own TL;DR, and longer ones go to Haiku marked as a reply to summarize.
 - In Claude Desktop, the divider under the header wrapped onto a second line.
 - A one-line reply like `(none)` no longer shows as an error state.
 - Prompts and answers drop control characters, so pasted terminal output can't break the pane.
