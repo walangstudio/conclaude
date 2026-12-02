@@ -487,7 +487,6 @@ export const previewOf = (answer: string) => {
   return closeFence(cutAt(answer, para > PREVIEW / 2 ? para : line > PREVIEW / 2 ? line : PREVIEW))
 }
 
-// The state in words, so color is never the only cue.
 export const stateOf = (one: Asked) =>
   one.tldr === undefined ? (one.turnId ? { word: 'Working', note: 'Claude is answering' } : { word: 'Queued', note: 'Waiting for Claude' })
   : one.tldr === SUMMARIZING ? { word: 'Summarizing', note: 'Writing the TL;DR' }
@@ -729,7 +728,6 @@ export const register: Register = on => {
       </Box>
     )
 
-    // Done reads as a green check; any other state says its word in its color, so color is never the only cue.
     const stateLine = (one: Asked) => {
       const state = stateOf(one)
       const meta = stamp(one, now)
@@ -942,16 +940,20 @@ export const register: Register = on => {
     if (v.mode === 'detail' && v.detail && v.confirm === 'delete') {
       const d = v.detail
       return confirmBlock('Delete this saved session?', [`"${oneLine(d.asked[0]?.text ?? '', width - 2)}"`, `${plural(d.asked.length, 'prompt')} · ${dayLabel(d.savedAt, now)}. This cannot be undone.`], isDesktop ? 'Delete session' : 'Delete', async () => {
-        // Resumed since it was opened, it is the live list now: Clear is the way to empty that.
-        if (d.sessionId === (await read($, session))) {
-          await setView({ ...v, confirm: undefined })
-          return toast("that's the session you're in now; use Clear instead")
-        }
         try {
-          await serial(async () => {
+          // Resumed since it was opened, it is the live list now: Clear is the way to empty that. The check syncs
+          // first, in the same queue as the write, so a /resume a moment ago counts.
+          const isLive = await serial(async () => {
+            await syncSession($)
+            if (d.sessionId === (await read($, session))) return true
             await writeSession($, dir!, { ...d, asked: [] })
             await update($, unsaved, list => list.filter(one => one.sessionId !== d.sessionId))
+            return false
           })
+          if (isLive) {
+            await setView({ ...v, confirm: undefined })
+            return toast("that's the session you're in now; use Clear instead")
+          }
           const metas = await loadSaved()
           await update($, saved, () => metas)
           await setView({ mode: 'saved' })
@@ -1082,7 +1084,7 @@ export const register: Register = on => {
       if (exact) return void jump(exact)
       if (n !== undefined && query.trim().startsWith('#')) return toast(noPrompt(n, list))
       if (found.length === 1) return void jump(found[0]!)
-      toast(found.length === 0 ? `no prompt matches "${oneLine(query, 20)}"` : `${found.length} matches - Tab to pick one`)
+      toast(found.length === 0 ? `no prompt matches "${oneLine(query, 20)}"` : `${found.length} matches - ${isDesktop ? 'press one to open it' : 'Tab to pick one'}`)
     }
 
     const toSaved = async () => {
