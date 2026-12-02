@@ -1057,3 +1057,10 @@ test('a fence opened on the line of a list item is seen, and its closer ends it'
   expect(ownTldr(`- ${fence}bash\n  TL;DR: inside\n  ${fence}\nTL;DR: mine`)).toBe('mine')
   expect(clipAnswer(`- ${fence}bash\n  npm i\n  ${fence}\n${'x'.repeat(30_000)}`).includes('inside a code block')).toBe(false)
 })
+
+test('a fence opened on a deep list line closes at its column; Copy drops a deep closer conClaude added', () => {
+  const fence = '`'.repeat(3)
+  expect(ownTldr(`10. ${fence}bash\n    npm i\n    ${fence}\nTL;DR: mine`)).toBe('mine')
+  const clipped = clipAnswer(`10. ${fence}bash\n${'    echo line\n'.repeat(2000)}`)
+  expect(withoutCutNote(clipped).trimEnd().endsWith(fence)).toBe(false)
+})

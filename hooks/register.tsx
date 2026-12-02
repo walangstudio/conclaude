@@ -187,7 +187,8 @@ export const plainInline = (text: string) => {
 
 // Each line, whether it is part of a code block, and the fence still open after it. A closer is a bare marker of the
 // opener's kind, at least as long; a backtick opener's info string holds no backtick, so "```x``` y" is prose.
-// shortcut: fences indented 4+ spaces (under nested list items) are not seen; track list-item indentation if those answers mis-cut.
+// A closer may sit up to 3 spaces past the opener's text column, so one under a list item ("10. ```") closes too.
+// shortcut: a fence indented 4+ spaces with no list marker on its line is not seen; track list nesting if those mis-cut.
 function fencedLines(text: string) {
   let fence: string | undefined
   let indent = ''
@@ -199,7 +200,10 @@ function fencedLines(text: string) {
     if (mark && !fence) {
       indent = ' '.repeat(mark[1]!.length)
       fence = mark[2]
-    } else if (mark && fence && /^ *$/.test(mark[1]!) && mark[2]![0] === fence[0] && mark[2]!.length >= fence.length && !mark[3]!.trim()) fence = undefined
+    } else if (fence) {
+      const closer = /^( *)(`{3,}|~{3,})\s*$/.exec(line)
+      if (closer && closer[1]!.length <= indent.length + 3 && closer[2]![0] === fence[0] && closer[2]!.length >= fence.length) fence = undefined
+    }
     return { line, isCode, fence, indent }
   })
 }
@@ -552,7 +556,7 @@ export const noControls = (text: string) => text
 const CUT_NOTE = `\n\n*(Cut here: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
 const CUT_IN_CODE_NOTE = `\n\n*(Cut here, inside a code block: conClaude keeps the first ${MAX_ANSWER / 1000}k characters of an answer.)*`
 export const withoutCutNote = (answer: string) =>
-  answer.endsWith(CUT_IN_CODE_NOTE) ? answer.slice(0, -CUT_IN_CODE_NOTE.length).replace(/\n {0,3}(`{3,}|~{3,})$/, '')
+  answer.endsWith(CUT_IN_CODE_NOTE) ? answer.slice(0, -CUT_IN_CODE_NOTE.length).replace(/\n *(`{3,}|~{3,})$/, '')
   : answer.endsWith(CUT_NOTE) ? answer.slice(0, -CUT_NOTE.length)
   : answer
 
@@ -643,7 +647,8 @@ export const register: Register = on => {
           // A turn no prompt in the pane started (a task notification, a hook's prompt) has no row to fill: no call.
           // Looked up in the write queue, so a session switch can't hide a row that is there.
           const dir = await sessionsDir($)
-          const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId])))).some(one => one.turnId === turnId)
+          // A file that can't be read counts as holding the row: the summary must never stall the queue.
+          const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId]))).then(rows => rows.some(one => one.turnId === turnId), () => true))
           // A reply that already fits one line is its own TL;DR; the model only misreads it.
           if (!own && !isShortReply(answer) && hasRow) try {
             const reply = await $.model.complete({
