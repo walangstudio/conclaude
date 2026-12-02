@@ -188,13 +188,14 @@ export const plainInline = (text: string) => {
 // Each line, whether it is part of a code block, and the fence still open after it. A closer is a bare marker of the
 // opener's kind, at least as long; a backtick opener's info string holds no backtick, so "```x``` y" is prose.
 // A closer may sit up to 3 spaces past the opener's text column, so one under a list item ("10. ```") closes too.
-// shortcut: a fence indented 4+ spaces with no list marker on its line is not seen; track list nesting if those mis-cut.
+// shortcut: a fence indented 4+ spaces with no list marker on its line is not seen, and a fence line left of a list
+// item's column still closes its block; track list nesting if those mis-cut.
 function fencedLines(text: string) {
   let fence: string | undefined
   let indent = ''
   return text.split(/\r?\n/).map(line => {
     // A fence may open on a list item's own line ("- ```bash"); its content, and its closer, sit at the item's text column.
-    const found = /^( {0,3}(?:[-+*]|\d+[.)]) +| {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
+    const found = /^( *(?:[-+*]|\d+[.)]) +| {0,3})(`{3,}|~{3,})(.*)$/.exec(line)
     const mark = found && !(found[2]![0] === '`' && found[3]!.includes('`')) ? found : null
     const isCode = fence !== undefined || mark !== null
     if (mark && !fence) {
@@ -647,8 +648,13 @@ export const register: Register = on => {
           // A turn no prompt in the pane started (a task notification, a hook's prompt) has no row to fill: no call.
           // Looked up in the write queue, so a session switch can't hide a row that is there.
           const dir = await sessionsDir($)
-          // A file that can't be read counts as holding the row: the summary must never stall the queue.
-          const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId]))).then(rows => rows.some(one => one.turnId === turnId), () => true))
+          const hasRow = !dir || (await serial(() => rowsOf($, dir, sessionId, new Set([turnId]))).then(rows => rows.some(one => one.turnId === turnId), () => undefined))
+          // A file that can't be read now (held by antivirus, say) sends the job to the back for the next tick, so it
+          // neither stalls the jobs behind it nor gets dropped by a write that would fail the same way.
+          if (hasRow === undefined) {
+            await update($, jobs, list => [...list.filter(one => one.turnId !== turnId), job])
+            break
+          }
           // A reply that already fits one line is its own TL;DR; the model only misreads it.
           if (!own && !isShortReply(answer) && hasRow) try {
             const reply = await $.model.complete({

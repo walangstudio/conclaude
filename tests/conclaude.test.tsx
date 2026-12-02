@@ -15,7 +15,7 @@ const DIR = 'C:/Users/t/.conclaude/sessions'
 const norm = (path: string) => path.replace(/\\/g, '/')
 const RUN = { command: 'conClaude', origin: COMPOSER, presentation: { isFullscreen: true, columns: 160 } } as const
 
-type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean; surface?: 'terminal' | 'desktop'; surfaces?: ('terminal' | 'desktop')[] }
+type World = { files: Map<string, string>; id: { now: string }; isHaikuUp?: boolean; isOpen?: boolean; isDiskFull?: boolean; busy?: Set<string>; surface?: 'terminal' | 'desktop'; surfaces?: ('terminal' | 'desktop')[] }
 
 const engine = (on: On, world: Partial<World> = {}) => {
   const files = world.files ?? new Map<string, string>()
@@ -45,6 +45,7 @@ const engine = (on: On, world: Partial<World> = {}) => {
   on('session.surfaces', () => ({ value: world.surfaces ?? [world.surface ?? 'terminal'] }))
   on('fs.exists', (_$, e) => ({ value: files.has(norm(e.path)) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}/`)) }))
   on('fs.read', (_$, e) => {
+    if (world.busy?.has(norm(e.path))) throw new Error('EBUSY')
     const text = files.get(norm(e.path))
     if (text === undefined) throw new Error('ENOENT')
     return { value: text }
@@ -1063,4 +1064,27 @@ test('a fence opened on a deep list line closes at its column; Copy drops a deep
   expect(ownTldr(`10. ${fence}bash\n    npm i\n    ${fence}\nTL;DR: mine`)).toBe('mine')
   const clipped = clipAnswer(`10. ${fence}bash\n${'    echo line\n'.repeat(2000)}`)
   expect(withoutCutNote(clipped).trimEnd().endsWith(fence)).toBe(false)
+})
+
+test('a summary whose session file is busy waits for the next tick instead of being dropped', async ($, on) => {
+  const busy = new Set<string>()
+  const { clock, files, id } = engine(on, { busy })
+  await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+  await $.prompt.submit({ text: 'q', wait: false, origin: COMPOSER })
+  await $.turn.start({ text: 'q', turnId: 't1' })
+  id.now = 's2'
+  await clock.advance(1000)
+  busy.add(`${DIR}/s1.json`)
+  await $.turn.complete(answer('t1', 'Reply text.\nWith a second line.'))
+  await clock.advance(1000)
+  await clock.advance(1000)
+  busy.clear()
+  await clock.advance(1000)
+  await clock.advance(1000)
+  expect(parseSaved(files.get(`${DIR}/s1.json`)!)?.asked[0]?.tldr).toBe('Haiku: Reply')
+})
+
+test('a fence opened on a nested list line is seen', () => {
+  const fence = '`'.repeat(3)
+  expect(ownTldr(`10. Setup\n    - ${fence}bash\n      TL;DR: inside\n      ${fence}\nTL;DR: mine`)).toBe('mine')
 })
